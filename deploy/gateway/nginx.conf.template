@@ -1,4 +1,4 @@
-# Passes TCP connections on from the published ports to the services.
+# Relays the published ports to the services.
 pid /tmp/nginx.pid;
 error_log stderr warn;
 worker_processes 1;
@@ -16,23 +16,74 @@ stream {
         5480  web:8080;
         8480  api:8000;
         55480 db:5432;
-        3480  grafana:3000;
-        9480  prometheus:9090;
-        3482  tempo:3200;
-        4480  otel-collector:4318;
     }
 
+    # The web and API services check Host themselves. PostgreSQL is a TCP protocol.
     server {
         listen ${ADDRESS}:5480;
         listen ${ADDRESS}:8480;
         listen ${ADDRESS}:55480;
-        listen ${ADDRESS}:3480;
-        listen ${ADDRESS}:9480;
-        listen ${ADDRESS}:3482;
-        listen ${ADDRESS}:4480;
         proxy_connect_timeout 5s;
         # Idle connections of a database pool should survive.
         proxy_timeout 1h;
         proxy_pass $service;
+    }
+}
+
+http {
+    server_tokens off;
+    access_log off;
+    client_body_temp_path /tmp/client_temp;
+    proxy_temp_path /tmp/proxy_temp;
+    fastcgi_temp_path /tmp/fastcgi_temp;
+    uwsgi_temp_path /tmp/uwsgi_temp;
+    scgi_temp_path /tmp/scgi_temp;
+    resolver 127.0.0.11 valid=5s ipv6=off;
+
+    map $server_port $observability_service {
+        3480 grafana:3000;
+        9480 prometheus:9090;
+        3482 tempo:3200;
+        4480 otel-collector:4318;
+    }
+
+    map $http_host $allowed_observability_host {
+        default 0;
+        "~*^(localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?$" 1;
+    }
+
+    map $http_upgrade $connection_upgrade {
+        default upgrade;
+        ''      close;
+    }
+
+    server {
+        listen ${ADDRESS}:3480 default_server;
+        listen ${ADDRESS}:9480 default_server;
+        listen ${ADDRESS}:3482 default_server;
+        listen ${ADDRESS}:4480 default_server;
+        server_name _;
+        return 421;
+    }
+
+    server {
+        listen ${ADDRESS}:3480;
+        listen ${ADDRESS}:9480;
+        listen ${ADDRESS}:3482;
+        listen ${ADDRESS}:4480;
+        server_name localhost 127.0.0.1 [::1];
+        if ($allowed_observability_host = 0) { return 421; }
+
+        location / {
+            # Keep OTLP body limits at the collector, and preserve Grafana's WebSocket upgrade.
+            client_max_body_size 0;
+            proxy_request_buffering off;
+            proxy_buffering off;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $connection_upgrade;
+            proxy_pass http://$observability_service;
+        }
     }
 }
