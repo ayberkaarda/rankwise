@@ -17,6 +17,7 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    LargeBinary,
     MetaData,
     Text,
     UniqueConstraint,
@@ -27,6 +28,9 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from rankwise.embedding.artifacts import EMBEDDING_DIMENSIONS
+
+# The Alembic head that these models describe. Every new migration must update it.
+SCHEMA_REVISION = "0002"
 
 
 class SourceKind(StrEnum):
@@ -101,19 +105,34 @@ class Base(DeclarativeBase):
     }
 
 
+def _identity_from_uri(context: Any) -> str:
+    uri: str = context.get_current_parameters()["uri"]
+    return uri
+
+
 class Source(Base):
-    """A document or repository, together with the state of its latest ingestion."""
+    """A document or repository, together with the state of its latest ingestion.
+
+    The row is also the job: a worker owns a running source while it holds `claim_token` and keeps
+    `lease_expires_at` in the future.
+    """
 
     __tablename__ = "source"
     __table_args__ = (
+        UniqueConstraint("kind", "identity"),
+        CheckConstraint("attempts >= 0", name="attempts"),
         CheckConstraint("processed >= 0 AND total >= 0 AND processed <= total", name="progress"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     kind: Mapped[SourceKind] = mapped_column(_text_enum(SourceKind, "kind"))
     uri: Mapped[str]
+    # Equal for every spelling of the same source, for example with and without `.git`.
+    identity: Mapped[str] = mapped_column(default=_identity_from_uri)
     name: Mapped[str]
     commit_sha: Mapped[str | None]
+    # Content and chunking settings that the stored chunks were made from.
+    fingerprint: Mapped[str | None]
     status: Mapped[SourceStatus] = mapped_column(
         _text_enum(SourceStatus, "status"), server_default=SourceStatus.QUEUED.value
     )
@@ -123,6 +142,22 @@ class Source(Base):
     error: Mapped[str | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     ingested_at: Mapped[datetime | None]
+    queued_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    claim_token: Mapped[uuid.UUID | None]
+    lease_expires_at: Mapped[datetime | None]
+
+
+class SourceDocument(Base):
+    """The uploaded file of a source of kind `doc`."""
+
+    __tablename__ = "source_document"
+
+    source_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("source.id", ondelete="CASCADE"), primary_key=True
+    )
+    sha256: Mapped[str]
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
 
 
 class Chunk(Base):
