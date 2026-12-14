@@ -2,7 +2,8 @@
 
 All searches run one after another, so that variants never compete for the processor. Within a pass,
 each query goes through all variants before the next one, in the balanced order of `schedule`. A
-disturbance of the machine therefore hits all variants alike, and so does the benefit of warm caches.
+disturbance of the machine therefore hits all variants alike, and so does the benefit of warm
+caches.
 
 A source that waits for its ingestion goes first. The run then drops what it has and starts over, so
 that no experiment mixes latencies from before and after the index grew.
