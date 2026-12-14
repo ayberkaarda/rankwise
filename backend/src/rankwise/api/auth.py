@@ -15,9 +15,10 @@ from collections import deque
 from collections.abc import Callable, Iterable
 from http import HTTPStatus
 
-from starlette.datastructures import Headers
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from rankwise.api import docs
 from rankwise.api.errors import error_response
 from rankwise.config import Settings
 
@@ -33,13 +34,16 @@ OPEN_ROUTES: dict[str, frozenset[str]] = {
     "/api/session": frozenset({"GET", "POST", "DELETE"}),
     # The reference describes the API, which is public anyway.
     "/api/docs": frozenset({"GET", "HEAD"}),
-    "/api/docs/{name}": frozenset({"GET", "HEAD"}),
     "/api/openapi.json": frozenset({"GET", "HEAD"}),
+    # Each file by its name, so that nothing else below /api/docs is open by accident.
+    **{f"/api/docs/{name}": frozenset({"GET", "HEAD"}) for name in docs.FILES},
 }
 
 _MAX_SESSIONS = 1000
 _ATTEMPT_WINDOW_SECONDS = 60
-_USABLE_TOKEN = re.compile(r"[\x21-\x7e]{24,1024}")
+# The characters of a bearer token in RFC 6750, which need no quoting anywhere a token goes.
+# deploy/database/access-token.sh has the same rule.
+_USABLE_TOKEN = re.compile(r"[A-Za-z0-9._~+/=-]{24,1024}")
 
 
 def _digest(value: str) -> bytes:
@@ -110,7 +114,7 @@ def create_authenticator(settings: Settings) -> Authenticator:
     if not _USABLE_TOKEN.fullmatch(token):
         raise ValueError(
             "RANKWISE_ACCESS_TOKEN, or the file that RANKWISE_ACCESS_TOKEN_FILE names, must hold a "
-            "token of at least 24 printable ASCII characters without spaces"
+            "token of 24 to 1024 characters out of A-Z a-z 0-9 . _ ~ + / = -"
         )
     return Authenticator(token)
 
@@ -129,10 +133,15 @@ def session_cookies(headers: Headers) -> list[str]:
     return [value for name, _, value in pairs if name == COOKIE and value][:10]
 
 
-def _is_open(method: str, path: str) -> bool:
-    if path.startswith("/api/docs/"):
-        path = "/api/docs/{name}"
-    return method in OPEN_ROUTES.get(path, ())
+def _unstored(send: Send) -> Send:
+    """Keep browsers and caches from storing an answer, which is for one person at one time."""
+
+    async def send_unstored(message: Message) -> None:
+        if message["type"] == "http.response.start":
+            MutableHeaders(scope=message)["Cache-Control"] = "private, no-store"
+        await send(message)
+
+    return send_unstored
 
 
 class AuthenticationMiddleware:
@@ -148,10 +157,10 @@ class AuthenticationMiddleware:
         elif scope["type"] != "http":
             # There are no WebSockets. If there ever are, they have to come by here first.
             await send({"type": "websocket.close", "code": 1008})
-        elif _is_open(scope["method"], scope["path"]) or self._authenticator.admits(
-            Headers(scope=scope)
-        ):
+        elif scope["method"] in OPEN_ROUTES.get(scope["path"], ()):
             await self._app(scope, receive, send)
+        elif self._authenticator.admits(Headers(scope=scope)):
+            await self._app(scope, receive, _unstored(send))
         else:
             response = error_response(
                 HTTPStatus.UNAUTHORIZED,
@@ -159,4 +168,4 @@ class AuthenticationMiddleware:
                 "Sign in, or send the access token as a bearer token",
             )
             response.headers.update(CHALLENGE)
-            await response(scope, receive, send)
+            await response(scope, receive, _unstored(send))

@@ -72,7 +72,6 @@ EXPECTED_OPEN = {
     ("POST", "/api/session"),
     ("DELETE", "/api/session"),
     ("GET", "/api/docs"),
-    ("GET", "/api/docs/{name}"),
     ("GET", "/api/openapi.json"),
     ("HEAD", "/api/openapi.json"),
 }
@@ -92,8 +91,7 @@ async def test_every_route_but_the_listed_ones_needs_credentials(client: AsyncCl
 
     refused: set[tuple[str, str]] = set()
     for method, path in sorted(routes):
-        address = re.sub(r"\{name\}", "start.js", path)
-        address = re.sub(r"\{\w+\}", "00000000-0000-0000-0000-000000000000", address)
+        address = re.sub(r"\{\w+\}", "00000000-0000-0000-0000-000000000000", path)
         response = await client.request(method, address)
         if response.status_code == 401 and response.headers.get("www-authenticate") == "Bearer":
             refused.add((method, path))
@@ -388,7 +386,17 @@ async def test_another_token_ends_all_sessions(database_url: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "token", [None, "", " " * 30, "x" * 23, "has spaces in it, quite a few", "ünicode" * 5]
+    "token",
+    [
+        None,
+        "",
+        " " * 30,
+        "x" * 23,
+        "x" * 1025,
+        "has spaces in it, quite a few",
+        'has-"quotes"-in-it-quite-a-few',
+        "ünicode" * 5,
+    ],
 )
 def test_the_api_does_not_start_without_a_usable_token(
     monkeypatch: pytest.MonkeyPatch, token: str | None
@@ -404,11 +412,18 @@ def test_the_api_does_not_start_without_a_usable_token(
         assert token not in str(error.value)
 
 
+@pytest.mark.parametrize("token", ["x" * 24, "x" * 1024, "AZaz09-._~+/=" * 2])
+def test_usable_tokens(monkeypatch: pytest.MonkeyPatch, token: str) -> None:
+    monkeypatch.setenv("RANKWISE_ACCESS_TOKEN", token)
+
+    assert create_app(Settings(), embedder=HashEmbedder()) is not None
+
+
 def test_the_token_can_come_from_a_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     file = tmp_path / "token"
     file.write_text("f" * 24 + "\n")
 
-    # Compose passes an empty variable if nobody has chosen a token.
+    # An empty variable is none.
     monkeypatch.setenv("RANKWISE_ACCESS_TOKEN", "")
     from_file = Settings(access_token_file=file).access_token
     monkeypatch.setenv("RANKWISE_ACCESS_TOKEN", "v" * 24)
@@ -450,4 +465,41 @@ async def test_the_reference_has_an_authorize_button(client: AsyncClient) -> Non
 def test_the_list_of_open_routes_is_the_expected_one() -> None:
     assert {
         (method, path) for path, methods in OPEN_ROUTES.items() for method in methods
-    } == EXPECTED_OPEN | {("HEAD", "/api/docs"), ("HEAD", "/api/docs/{name}")}
+    } == EXPECTED_OPEN | {("HEAD", "/api/docs")} | {
+        (method, f"/api/docs/{name}")
+        for method in ("GET", "HEAD")
+        for name in ("swagger-ui-bundle.js", "swagger-ui.css", "favicon-32x32.png", "start.js")
+    }
+
+
+async def test_only_the_files_of_the_reference_are_open(client: AsyncClient) -> None:
+    page = (await client.get("/api/docs")).text
+    files = re.findall(r'(?:src|href)="([^"]+)"', page)
+    assert len(files) == 4
+    for file in files:
+        assert (await client.get(file)).status_code == 200, file
+        assert (await client.get(f"{file}/x")).status_code == 401, file
+    for name in ("", "unknown.js", "README.md", "start.js/", "../sources", "a/b", "START.JS"):
+        assert (await client.get(f"/api/docs/{name}")).status_code == 401, name
+
+
+async def test_protected_answers_are_not_stored_by_anyone(client: AsyncClient) -> None:
+    """A cache in between would hand them to the next person without asking the API."""
+    unknown = "/api/sources/00000000-0000-0000-0000-000000000000"
+    await _sign_in(client)
+    for headers in ({}, AUTHORIZED):
+        for path, status in (
+            ("/api/sources", 200),
+            ("/api/search?q=retry&mode=keyword", 200),
+            ("/api/search", 422),
+            (unknown, 404),
+            ("/api/unknown", 404),
+        ):
+            response = await client.get(path, headers=headers)
+            assert response.status_code == status, path
+            assert response.headers.get_list("cache-control") == ["private, no-store"], path
+    client.cookies.clear()
+    refused = await client.get("/api/sources")
+    assert refused.headers.get_list("cache-control") == ["private, no-store"]
+    # The files of the reference are the same for everybody.
+    assert "no-store" not in (await client.get("/api/docs/start.js")).headers["cache-control"]
