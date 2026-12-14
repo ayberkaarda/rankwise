@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from sqlalchemy import ClauseElement, Executable, Select, insert, text
+from sqlalchemy import ClauseElement, Executable, Select, event, insert, select, text
 from sqlalchemy import create_engine as create_sync_engine
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from sqlalchemy.ext.compiler import compiles
@@ -17,14 +17,15 @@ from rankwise.db.models import Chunk, Source
 from rankwise.db.session import create_engine
 from rankwise.embedding import FloatArray
 from rankwise.search.candidates import keyword_statement, vector_candidates, vector_statement
+from rankwise.search.connection import search_connection
 from rankwise.search.models import SearchConfig
-from rankwise.search.query import KeywordQuery
 from tests.integration.conftest import temporary_database
+from tests.support.corpus import Passage, add_source
+from tests.support.hash_embedder import HashEmbedder
 
 LARGE = uuid.UUID(int=1)
 SMALL = uuid.UUID(int=2)
 SMALL_CHUNKS = 60
-NOTHING_EXCLUDED = KeywordQuery(match=None, rank=None, allowed=None, terms=())
 
 # One chunk in 200 belongs to the small source, and one in 100 contains the word "backoff".
 # The "n * 0" makes PostgreSQL draw new random values for every row.
@@ -101,46 +102,92 @@ async def test_keyword_search_uses_the_gin_index(engine: AsyncEngine) -> None:
     assert "Bitmap Index Scan on ix_chunk_tsv" in plan, plan
 
 
-@pytest.mark.parametrize("allowed", [None, "!'backoff'"])
+@pytest.mark.parametrize("required", [None, "!'backoff'"])
 async def test_vector_search_uses_the_hnsw_index(
-    engine: AsyncEngine, embedding: FloatArray, allowed: str | None
+    engine: AsyncEngine, embedding: FloatArray, required: str | None
 ) -> None:
     async with engine.connect() as connection:
-        plan = await _explain(connection, vector_statement(embedding, allowed, SearchConfig()))
+        plan = await _explain(connection, vector_statement(embedding, required, SearchConfig()))
 
     assert "Index Scan using ix_chunk_embedding" in plan, plan
 
 
-@pytest.mark.parametrize("max_scan_tuples", [20_000, 200])
+async def _nearest(
+    connection: AsyncConnection, embedding: FloatArray, source_id: uuid.UUID
+) -> list[int]:
+    """Return the ids of the source's chunks by similarity, computed without PostgreSQL."""
+    rows = (
+        await connection.execute(
+            select(Chunk.id, Chunk.embedding).where(Chunk.source_id == source_id)
+        )
+    ).all()
+    vectors = np.array([row.embedding for row in rows], dtype=np.float64)
+    similarities = vectors @ embedding / np.linalg.norm(vectors, axis=1)
+    return [rows[index].id for index in np.argsort(-similarities)]
+
+
+@pytest.mark.parametrize(
+    ("max_scan_tuples", "scans"),
+    [
+        pytest.param(20_000, ["index"], id="iterative scan"),
+        pytest.param(200, ["index", "exact"], id="exact fallback"),
+    ],
+)
 async def test_selective_source_filter_still_fills_the_candidate_list(
-    engine: AsyncEngine, embedding: FloatArray, max_scan_tuples: int
+    engine: AsyncEngine, embedding: FloatArray, max_scan_tuples: int, scans: list[str]
 ) -> None:
     config = SearchConfig(source_id=SMALL)
-    statement = vector_statement(embedding, None, config)
-    async with engine.connect() as connection:
+    indexed = vector_statement(embedding, None, config)
+    exact = vector_statement(embedding, None, config, exact=True)
+    executed: list[str] = []
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute")
+    def _watch(_connection: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        if statement.startswith("SELECT chunk.id, chunk.chunk_key"):
+            executed.append("exact" if "<=> %(embedding_1)s) +" in statement else "index")
+
+    async with search_connection(engine, config, 10) as connection:
+        expected = await _nearest(connection, embedding, SMALL)
         # The planner would rather read the small source through its own index, which needs no help.
         # Estimates can be wrong, so force the HNSW index.
         await connection.execute(text("SET LOCAL enable_sort = off"))
         await connection.execute(text(f"SET LOCAL hnsw.max_scan_tuples = {max_scan_tuples}"))
-        assert "ix_chunk_embedding" in await _explain(connection, statement)
+        assert "ix_chunk_embedding" in await _explain(connection, indexed)
+        assert "ix_chunk_embedding" not in await _explain(connection, exact)
         await connection.execute(text("SET LOCAL hnsw.iterative_scan = off"))
-        naive = (await connection.execute(statement)).all()
+        naive = (await connection.execute(indexed)).all()
+        await connection.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+        executed.clear()
 
-        found = await vector_candidates(connection, embedding, NOTHING_EXCLUDED, config)
-
-        exact = await connection.execute(vector_statement(embedding, None, config, exact=True))
-        expected = [row.id for row in exact][: config.candidates]
+        found = await vector_candidates(connection, embedding, None, config)
 
     assert len(naive) < 10
-    assert [found.chunk_ids[candidate.key] for candidate in found.candidates] == expected
+    assert executed == scans
+    assert len(found.candidates) == config.candidates == 50
+    assert [found.chunk_ids[candidate.key] for candidate in found.candidates] == expected[:50]
+
+
+async def test_exact_search_breaks_ties_before_the_limit(database_url: str) -> None:
+    engine = create_engine(database_url)
+    keys = [f"key{n:02}" for n in range(40)]
+    shuffled = [keys[n * 7 % 40] for n in range(40)]
+    await add_source(engine, [Passage(key, "same text") for key in shuffled])
+    config = SearchConfig(candidates=3, ef_search=3)
+    statement = vector_statement(HashEmbedder().embed_query("same"), None, config, exact=True)
+
+    async with engine.connect() as connection:
+        found = [row.chunk_key for row in await connection.execute(statement)]
+    await engine.dispose()
+
+    assert found == keys[:3]
 
 
 async def test_index_scan_finds_the_nearest_chunks(
     engine: AsyncEngine, embedding: FloatArray
 ) -> None:
     config = SearchConfig(ef_search=400)
-    async with engine.connect() as connection:
-        found = await vector_candidates(connection, embedding, NOTHING_EXCLUDED, config)
+    async with search_connection(engine, config, 10) as connection:
+        found = await vector_candidates(connection, embedding, None, config)
         exact = await connection.execute(vector_statement(embedding, None, config, exact=True))
         expected = {row.id for row in exact.all()[: config.candidates]}
 

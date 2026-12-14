@@ -12,7 +12,13 @@ from rankwise.db.models import Chunk, Source, SourceStatus
 from rankwise.embedding import FloatArray
 from rankwise.search.fusion import Candidate
 from rankwise.search.models import SearchConfig
-from rankwise.search.query import KeywordQuery
+
+# The same order as _candidate_key, so that the cut-off in SQL is deterministic too.
+_KEY_ORDER = (
+    Chunk.chunk_key.collate("C"),
+    Chunk.source_id,
+    Chunk.chunk_strategy.collate("C"),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,34 +30,26 @@ class CandidateList:
 
 
 async def keyword_candidates(
-    connection: AsyncConnection, query: KeywordQuery, config: SearchConfig
+    connection: AsyncConnection, match: str, rank: str, config: SearchConfig
 ) -> CandidateList:
-    if query.match is None or query.rank is None:
-        return CandidateList([], {})
-    await _set_local(connection, plan_cache_mode="force_custom_plan")
-    rows = await connection.execute(keyword_statement(query.match, query.rank, config))
+    rows = await connection.execute(keyword_statement(match, rank, config))
     return _rank([(row.id, _candidate_key(row), row.score) for row in rows], config.candidates)
 
 
 async def vector_candidates(
-    connection: AsyncConnection, embedding: FloatArray, query: KeywordQuery, config: SearchConfig
+    connection: AsyncConnection, embedding: FloatArray, required: str | None, config: SearchConfig
 ) -> CandidateList:
-    await _set_local(
-        connection,
-        plan_cache_mode="force_custom_plan",
-        # Both are scoped to this transaction, so a pooled connection never keeps them.
-        **{
-            "hnsw.ef_search": str(config.ef_search),
-            # Filters apply after the index scan. Without this, a selective filter would leave only
-            # the few matching rows among the nearest ef_search.
-            "hnsw.iterative_scan": "relaxed_order",
-        },
-    )
-    statement = vector_statement(embedding, query.allowed, config)
+    """Return the nearest chunks that satisfy the tsquery `required`.
+
+    Chunks at exactly the same distance are ordered by key. With the index that is approximate at
+    the cut-off: a group of equally near chunks that continues after the ef_search rows read may
+    lose a chunk with a smaller key.
+    """
+    statement = vector_statement(embedding, required, config)
     rows = (await connection.execute(statement)).all()
     if len(rows) < config.candidates:
         # Either there are no more chunks or the index scan reached hnsw.max_scan_tuples.
-        statement = vector_statement(embedding, query.allowed, config, exact=True)
+        statement = vector_statement(embedding, required, config, exact=True)
         rows = (await connection.execute(statement)).all()
     return _rank(
         [(row.id, _candidate_key(row), 1.0 - row.distance) for row in rows], config.candidates
@@ -65,31 +63,27 @@ def keyword_statement(
     return (
         _searchable(score, config)
         .where(Chunk.tsv.bool_op("@@")(cast(match, TSQUERY)))
-        .order_by(
-            score.desc(),
-            # The same order as _candidate_key, so that the cut-off is deterministic too.
-            Chunk.chunk_key.collate("C"),
-            Chunk.source_id,
-            Chunk.chunk_strategy.collate("C"),
-        )
+        .order_by(score.desc(), *_KEY_ORDER)
         .limit(config.candidates)
     )
 
 
 def vector_statement(
-    embedding: FloatArray, allowed: str | None, config: SearchConfig, *, exact: bool = False
+    embedding: FloatArray, required: str | None, config: SearchConfig, *, exact: bool = False
 ) -> Select[int, str, uuid.UUID, str, float]:
-    """Select the nearest ef_search chunks, which is more than needed to settle ties at the cut-off.
+    """Select the nearest chunks, through the HNSW index if the planner agrees.
 
-    The order is only approximate with a relaxed index scan. `exact` computes every distance.
+    That form returns up to ef_search rows in approximate order, which is more than needed to settle
+    most ties at the cut-off. `exact` computes every distance and returns exactly the candidates.
     """
     distance = Chunk.embedding.cosine_distance(embedding).label("distance")
     statement = _searchable(distance, config)
-    if allowed is not None:
-        statement = statement.where(Chunk.tsv.bool_op("@@")(cast(allowed, TSQUERY)))
+    if required is not None:
+        statement = statement.where(Chunk.tsv.bool_op("@@")(cast(required, TSQUERY)))
     # The index can only serve an order by the bare distance.
-    order = distance.element + 0 if exact else distance.element
-    return statement.order_by(order).limit(config.ef_search)
+    if exact:
+        return statement.order_by(distance.element + 0, *_KEY_ORDER).limit(config.candidates)
+    return statement.order_by(distance.element).limit(config.ef_search)
 
 
 def _searchable(
@@ -115,10 +109,4 @@ def _rank(rows: list[tuple[int, str, float]], limit: int) -> CandidateList:
     return CandidateList(
         [Candidate(key, score) for _, key, score in best],
         {key: chunk_id for chunk_id, key, _ in best},
-    )
-
-
-async def _set_local(connection: AsyncConnection, **settings: str) -> None:
-    await connection.execute(
-        select(*(func.set_config(name, value, True) for name, value in settings.items()))
     )
