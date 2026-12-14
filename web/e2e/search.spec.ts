@@ -42,7 +42,7 @@ test('search, read the explanation, rank again and follow a result from the map'
   await expect(page.getByRole('heading', { name: '10 results' })).toBeVisible();
   await expect(page).toHaveURL(/\?q=retry\+with\+exponential\+backoff$/);
   const first = results(page).getByRole('listitem').first();
-  await expect(first).toContainText(/Both sides agree|pulled it up|only\./);
+  await expect(first).toContainText(/Both sides|added more|whole score|only\./);
   await expect(first.getByRole('img', { name: /^Fused score 0\.0\d+: keyword/ })).toBeVisible();
   await expect(first.getByText(/^(0|1\/\(60 \+ \d+\)) \+ .* [=≈] 0\.\d{4}$/)).toBeVisible();
   await expect(results(page).locator('mark').first()).toBeVisible();
