@@ -38,7 +38,8 @@ services:
         condition: service_healthy
 
   seed:
-    # Only queues the demo corpus. The worker waits for it, so `up --wait` accepts its exit.
+    # Queues the demo corpus and the default experiment, and stores the golden set between them. The
+    # worker waits for it, so `up --wait` accepts its exit.
     image: rankwise-api
     pull_policy: never
     command: ["rankwise", "seed-demo"]
@@ -54,10 +55,11 @@ services:
     image: rankwise-api
     pull_policy: never
     command: ["rankwise", "worker"]
-    # A worker killed by a hostile file comes back and takes its unfinished source up again.
+    # A worker killed by a hostile file comes back and takes its unfinished job up again.
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    # Do not scale it while experiments run: a second worker would compete with their searches.
     # One job at a time: the model, the chunks of a source and a parser process of at most 1 GiB, or
     # Git with its download in /tmp, which counts as memory.
     mem_limit: 2g
