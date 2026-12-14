@@ -108,14 +108,15 @@ class Latency(BaseModel):
 class Comparison(BaseModel):
     """Mean difference to the best single mode with its paired bootstrap 95% interval.
 
-    The intervals are per comparison. They are not adjusted for comparing several variants.
+    The intervals are per comparison. They are not adjusted for comparing several variants. With a
+    single query there is no interval, and the difference does not show which variant is better.
     """
 
     baseline: str
     metric: Literal["ndcg@10"] = "ndcg@10"
     delta: float
-    ci_low: float
-    ci_high: float
+    ci_low: float | None
+    ci_high: float | None
 
 
 class VariantView(BaseModel):
@@ -228,7 +229,10 @@ async def list_experiments(session: Session) -> ExperimentList:
                 created_at=experiment.created_at,
                 eval_set_name=eval_set_name,
                 variant_labels=[variant.label for variant in _variants(experiment)],
-                best=_best(scores[experiment.id]),
+                # The scores were read later, so a run may have ended since the status was read.
+                best=_best(scores[experiment.id])
+                if experiment.status is ExperimentStatus.DONE
+                else None,
             )
             for experiment, eval_set_name in rows
         ]

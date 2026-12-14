@@ -22,7 +22,7 @@ async def _seed_demo(settings: Settings) -> None:
     engine = create_engine(settings.database_url)
     try:
         async with create_session_factory(engine).begin() as session:
-            lines = await seed_demo(session, golden)
+            lines = await seed_demo(session, settings, golden)
     finally:
         await engine.dispose()
     print("\n".join(lines))
