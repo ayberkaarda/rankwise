@@ -42,7 +42,7 @@ Kayıt, birlikte gelen demo derlemiyle çalışan gerçek uygulamayı gösterir.
 - **Depolar ve belgeler.** Herkese açık Git depoları URL ile, Markdown, PDF ve metin dosyaları yüklenerek eklenir; hem sayfadan hem API'den ([docs/ingestion.md](docs/ingestion.md)).
 - **Arka planda içe alma.** Ayrı bir worker indirir, ayrıştırır, vektörleri hesaplar ve kaydeder; kaynaklar sayfası ilerlemeyi gösterir. Zaten indekslenmiş bir commit yeniden gönderilirse baştan işlenmez.
 - **Deneyler.** Mod, birleştirme, ağırlık, RRF sabiti ve aday sayısı için en fazla on iki varyant, etiketli bir sorgu kümesi üzerinde çalışır. Sayfa; nDCG, recall, MRR ve gecikmeyi, en iyi tekil moda göre farkı aralığıyla, sorgu türüne göre puanları ve her biri kendi aramasına bağlanan sorgu sorgu kazanç ve kayıpları gösterir ([Evaluation](docs/ARCHITECTURE.md#evaluation)).
-- **Kendi sorgu kümeniz.** Sorguları ve doğru parçaların anahtarlarını içeren bir YAML dosyası `rankwise load-golden` ile denetlenip yüklenir ([Your own queries](docs/benchmarks.md#your-own-queries)).
+- **Kendi sorgu kümeniz.** Sorguları ve doğru parçaların anahtarlarını içeren bir YAML dosyası `rankwise load-golden` ile denetlenip yüklenir. Komut kaynak kimliğini, adresini veya benzersiz adını kabul eder ve seçilen kaynağı yazdırır ([Your own queries](docs/benchmarks.md#your-own-queries)).
 - **Aşama başına süre.** Her yanıt; embedding'in, iki aramanın, birleştirmenin ve açıklamanın sunucuda ne kadar sürdüğünü söyler.
 - **Bağlantısı verilebilen sıralama.** Sorgu, mod, birleştirme, denge ve kaynak sayfa adresinde durur; geri düğmesi adım adım öncekilere döner.
 - **Okunmak için tasarlandı.** Koyu ve açık tema, telefon düzeni, klavye ve ekran okuyucu desteği; hareketi kapatanlar için animasyonsuz görünüm. Tarayıcı testleri iki temayı iki genişlikte axe ile denetler.
@@ -412,15 +412,15 @@ Tek bir workflow, `CI`, pull request'lerde ve `main` dalına yapılan push'larda
 
 Rankwise kendi makinenizde çalışmak için tasarlandı. **Giriş ekranı yoktur:** porta ulaşan herkes her şeyde arama yapabilir, kaynak ekleyebilir ve deney başlatabilir.
 
-- **Yalnızca loopback.** Compose bütün portları `127.0.0.1` adresine bağlar; kendi giriş ekranları olmayan Grafana, Prometheus, Tempo ve collector da buna dahildir. Başka biri erişebilmeden önce öne kimlik doğrulaması yapan bir reverse proxy koyun.
+- **Yalnızca loopback.** Compose bütün portları `127.0.0.1` adresine bağlar; kendi giriş ekranları olmayan Grafana, Prometheus, Tempo ve collector da buna dahildir. Nginx yalnızca loopback adreslerini ve adlarını kabul eder, API ise `RANKWISE_ALLOWED_HOSTS` JSON listesindeki adlarla tam eşleşme arar. Başka biri erişebilmeden önce öne kimlik doğrulaması yapan bir reverse proxy koyun.
 - **Veritabanı.** Migration'ların, API'nin ve worker'ın ayrı birer rolü vardır; her rol yalnızca ihtiyaç duyduğu haklara sahiptir ve hiçbiri superuser değildir. Parolalar ilk başlatmada üretilir ve her container yalnızca kendi parolasını okuyabilir. Superuser ağ üzerinden giriş yapamaz.
 - **Ağlar.** Container'lar ayrı ağlardadır: worker Grafana'ya ve API'ye, web sunucusu ise API dışında hiçbir şeye ulaşamaz. İnternete yalnızca worker, Git için çıkabilir. Docker Desktop'ta bu çıkış, makinenizdeki portlara da ulaşır.
 - **Container'lar.** Hiçbiri root olarak çalışmaz. API, worker, web sunucusu ve veritabanı capability'siz ve salt okunur dosya sistemiyle çalışır; süreç sayıları, ilk üçünde ayrıca bellek sınırlıdır.
 - **Depo adresleri.** Yalnızca genel bir host adına `https` ile, kimlik bilgisi olmadan. Çözümlenen her adres genel olmalıdır ve Git denetlenen adreslere sabitlenir; böylece ikinci bir DNS yanıtı onu iç ağdaki bir servise yönlendiremez. Yönlendirmeler reddedilir.
 - **Depo içeriği.** Commit, çalışma dizini olmayan (bare) bir depodan okunur. Hiçbir dosya diske açılmaz; bu yüzden hook'ların, filtrelerin, submodule'lerin ve sembolik bağların etkisi olmaz.
 - **Dosyalar.** Her biri, kimlik bilgisi taşımayan bir alt süreçte, süre sınırıyla ayrıştırılır. Linux'ta, yani container'larda, bu sürecin 1 GiB bellek sınırı vardır ve bir seccomp filtresi ona hesaplama dışında bir şey bırakmaz: ağ, dosya ve başka süreçler kapalıdır. Windows ve macOS'ta kaynaktan çalıştırıldığında ne bu sınır ne de filtre vardır.
-- **Sayfa.** Arama sonuçları herhangi bir depodan gelen metni gösterir; bu yüzden Content Security Policy sayfanın yalnızca kendi dosyalarını yükleyip çalıştırmasına izin verir.
-- **Telemetri.** Metriklere, trace'lere ve loglara sorgu, belge metni, dosya adı ya da URL girmez; hepsi yığının içinde kalır.
+- **Sayfa.** Arama sonuçları herhangi bir depodan gelen metni gösterir; bu yüzden Content Security Policy sayfanın yalnızca kendi dosyalarını yükleyip çalıştırmasına izin verir. API, başka bir origin'den gelen güvenli olmayan tarayıcı isteklerini gövdeyi okumadan reddeder.
+- **Telemetri.** Metriklere, trace'lere ve loglara sorgu, belge metni, dosya adı ya da URL girmez; hepsi yığının içinde kalır. Git hata verdiğinde loga yalnızca alt komut ve çıkış kodu yazılır.
 - **Sınırlar.** Yüklemeler, indirmeler, dosyalar, metin, parçalar, bekleyen işler ve bir aramanın süresi sınırlıdır ([Limits and settings](docs/ingestion.md#limits-and-settings)).
 
 Ele alınan bütün tehditler ve alınan önlemler [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#untrusted-input) dosyasında listelenir.
@@ -449,7 +449,7 @@ Ele alınan bütün tehditler ve alınan önlemler [docs/ARCHITECTURE.md](docs/A
 - **Kaynak güncellenirken sonuçlar eski kalabilir.** Güncelleme başarıyla bitene kadar aramalar önceden indekslenmiş sürümü kullanır. Güncelleme başarısız olursa bu durum bir sonraki başarılı güncellemeye kadar sürer.
 - **Yalnızca herkese açık depolar.** Varsayılan dal okunur; dal seçimi ve bir Git sunucusunda oturum açma yoktur.
 - **Kaynaklar ve deneyler silinemez.** Bunları kaldırmak henüz ne sayfadan ne de API'den mümkün.
-- **Aynı anda tek iş.** Worker ya bir içe almayı ya da bir deneyi yürütür, ikisini birden yürütmez; böylece ölçülen süreler bozulmaz. Bekleyen kaynak önceliklidir: süren deney ona yol verir, ama en fazla iki kez.
+- **Aynı anda tek iş.** Worker ya bir içe almayı ya da bir deneyi yürütür, ikisini birden yürütmez; böylece ölçülen süreler bozulmaz. İçe almalar normalde önceliklidir, başlamaya hazır bir deneye en geç üç içe almadan sonra sıra gelir. Sürmekte olan bir deney, bekleyen içe almalara en fazla iki kez yol verir.
 
 ## Proje yapısı
 

@@ -156,7 +156,8 @@ def test_other_protocols_are_refused_by_git_itself(
     ):
         remote.resolve_head()
 
-    assert "transport 'file' not allowed" in caplog.text
+    assert "git ls-remote exited with " in caplog.text
+    assert "transport 'file' not allowed" not in caplog.text
     assert repository.directory.name not in str(error.value)
 
 
@@ -208,9 +209,8 @@ def test_long_error_output_is_not_kept(
     ):
         _read_from(url)
 
-    # The reason is at the end, after everything the server had to say.
-    assert "fatal" in caplog.text
-    assert len(caplog.text) < 5000
+    assert "git fetch exited with " in caplog.text
+    assert "flood" not in caplog.text
 
 
 @linux_only
@@ -240,21 +240,38 @@ def probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
 
 
 @linux_only
-def test_git_has_limited_memory_file_size_and_error_output(probe: str) -> None:
+def test_git_has_limited_memory_and_file_size_and_discards_stderr(probe: str) -> None:
     memory_kib, file_blocks, errors = probe.split()
 
     assert int(memory_kib) <= 256 * 1024
     assert int(file_blocks) * 512 <= 2 * LIMITS.max_download_bytes
-    assert errors.startswith("pipe:")
+    assert errors == "/dev/null"
 
 
-def test_the_address_and_the_words_of_the_server_stay_out_of_the_log() -> None:
+@pytest.mark.parametrize("command", ["ls-remote", "fetch"])
+def test_the_address_and_the_words_of_the_server_stay_out_of_the_log(
+    command: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
     errors = (
+        f"fatal: unable to access '{URI}'\n"
         "remote: private words\n"
-        "fatal: unable to access 'https://git.example.com/owner/repo.git/': "
-        "Could not resolve host: git.example.com"
+        "fatal: remote error: private failure\n"
+        "detail on a second line\n"
     )
+    child = f"import sys; sys.stderr.write({errors!r}); sys.exit(128)"
+    remote = git.RemoteRepository(Remote(URI, "https", {}), LIMITS, tmp_path, threading.Event())
+    monkeypatch.setattr(remote, "_limited_git", lambda: [sys.executable, "-c", child])
 
-    assert git._without_address(errors, "https://git.example.com/owner/repo.git") == (
-        "fatal: unable to access '<url>': Could not resolve host: <host>"
-    )
+    if command == "ls-remote":
+        with pytest.raises(IngestError, match=r"could not be read"):
+            remote.resolve_head()
+    else:
+        with pytest.raises(IngestError, match=r"could not be downloaded"):
+            remote.fetch("a" * 40)
+
+    assert caplog.messages == [f"git {command} exited with 128"]
+    assert capfd.readouterr().err == ""

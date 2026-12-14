@@ -117,11 +117,17 @@ owner and removes the fixed password of that version.
 | `observability` | `otel-collector`, `prometheus`, `tempo`, `grafana`, `gateway-ops` | no |
 | `outside` | `worker`, both gateways, which cannot reach each other here | yes |
 
-Docker publishes no ports from networks without a way out, so the two gateways do it for all. They pass TCP
-connections on and listen in `outside` only, so nobody gets from one network to another through them. Two
+Docker publishes no ports from networks without a way out, so the two gateways do it for all. They listen
+in `outside` only and relay TCP for the web, API and PostgreSQL ports and HTTP for the observability ports. Two
 things stay open. The collector and the database can reach each other. And on Docker Desktop, the worker can
 use its way out to reach the ports on the host. `scripts/check-isolation.sh` tries all of this on a running
 stack.
+
+**Security.** When an authenticated reverse proxy terminates TLS, have it send a loopback `Host` such as
+`127.0.0.1:5480` to the bundled nginx and preserve the browser's `Sec-Fetch-Site` and `Origin` headers.
+The API accepts writes marked `same-origin` or `none` through that proxy. Without `Sec-Fetch-Site`, a
+supplied `Origin` must match the forwarded `Host` name and port, so serving those requests on a public
+hostname requires passing that name with its explicit HTTPS port and allowing it in nginx and the API.
 
 `GET /api/health` answers 200 when the database is at the migration this code was built for and the
 embedding model passed a real inference at startup. Otherwise it answers 503. That response
@@ -190,7 +196,7 @@ limit of its container allows for.
 | Small files that expand | Limits on PDF pages, on the text repeated between chunks, and on chunks per source |
 | Large or many uploads | The body is counted while it arrives and refused at the limit. The queue and the stored bytes are limited |
 | A worker that takes the machine down | Compose limits its memory, its processes and its `/tmp` |
-| Leaking internals | Only prepared messages reach the user. Causes go to the log |
+| Leaking internals | Only prepared messages reach the user. Git failure logs contain the subcommand and exit status only |
 
 The seccomp filter needs Linux, on x86-64 or 64-bit ARM. All containers have that, also those of Docker Desktop.
 When the worker runs from source on Windows or macOS, the parser process starts with an empty environment and has
@@ -198,11 +204,11 @@ its deadline, but could read the files of the user and use the network.
 
 ## Evaluation
 
-`rankwise load-golden <file> --source <name>` stores a golden set, which belongs to one source. A stored
+`rankwise load-golden <file> --source <id|address|name>` stores a golden set and prints the chosen source. A stored
 set never changes. Loading another version of the file adds a new set and retires the old one, so that
 finished experiments keep the labels they were measured with. `POST /api/experiments` queues a run of one
-set over up to twelve variants, and the worker executes it after all waiting ingestions. If a source is
-submitted during a run, the experiment steps aside within about a second, drops what it has and starts over
+set over up to twelve variants, and the worker gives a claimable experiment a turn after at most three ingestions. If an ingestion is
+waiting during a run, the experiment steps aside within about a second, drops what it has and starts over
 after the ingestion. It does so twice at most. The third attempt runs to its end, and ingestions wait for it.
 
 **Before the run.** The source must be completely ingested, with the settings and the model that the

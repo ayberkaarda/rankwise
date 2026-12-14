@@ -29,7 +29,7 @@ async def _connect(settings: Settings) -> AsyncIterator[AsyncClient]:
     app = create_app(settings, embedder=HashEmbedder())
     async with (
         app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app), base_url="http://test") as client,
+        AsyncClient(transport=ASGITransport(app), base_url="http://localhost") as client,
     ):
         yield client
 
@@ -51,6 +51,23 @@ async def _work_once(settings: Settings) -> None:
 
 async def _upload(client: AsyncClient, name: str, content: bytes) -> Response:
     return await client.post("/api/sources", files={"file": (name, content)})
+
+
+async def test_cross_site_upload_leaves_the_sources_unchanged(client: AsyncClient) -> None:
+    files = {"file": ("notes.md", b"# Notes\n\nText.\n")}
+    response = await client.post(
+        "/api/sources",
+        files=files,
+        headers={"Origin": "http://other.example", "Sec-Fetch-Site": "cross-site"},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "cross_site_request"
+    assert (await client.get("/api/sources")).json() == {"items": []}
+    accepted = await client.post(
+        "/api/sources", files=files, headers={"Origin": "http://localhost"}
+    )
+    assert accepted.status_code == 202
 
 
 async def test_repository_submission(client: AsyncClient) -> None:

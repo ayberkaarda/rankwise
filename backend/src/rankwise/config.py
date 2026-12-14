@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     embedding_model_dir: Path = Path(".models/bge-small-en-v1.5")
     health_timeout_seconds: float = Field(default=3.0, gt=0)
     log_level: str = "INFO"
+    allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1", "[::1]")
 
     # Prose chunking. Changing either value re-chunks a source the next time it is ingested.
     chunk_max_chars: int = Field(default=1800, ge=200)
