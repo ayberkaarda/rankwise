@@ -211,7 +211,7 @@ Seçilen iki varyant için sorgu başına bir çubuk. Bir çubuğun üzerine gel
 | değerlendirme | [`backend/src/rankwise/evaluation`](backend/src/rankwise/evaluation) | Recall, MRR ve nDCG, NumPy ile eşleştirilmiş bootstrap, YAML biçiminde sorgu kümeleri |
 | embedding | [`backend/src/rankwise/embedding`](backend/src/rankwise/embedding) | CPU üzerinde ONNX Runtime, `BAAI/bge-small-en-v1.5` (384 boyut) |
 | veritabanı | [`backend/migrations`](backend/migrations) | pgvector'lü PostgreSQL 16, uygulamanın bütün verisini tutar; Alembic migration'ları |
-| web | [`web`](web) | React 19, TypeScript 6, Vite 8, wouter, valibot, lowlight üzerinden highlight.js; nginx ile sunulur |
+| web | [`web`](web) | React 19, TypeScript 6, Vite 8, wouter, valibot; nginx ile sunulur |
 | gözlemlenebilirlik | [`deploy/observability`](deploy/observability) | OpenTelemetry SDK ve collector, Prometheus, Tempo, Grafana |
 | testler | [`backend/tests`](backend/tests), [`web/e2e`](web/e2e) | pytest, Hypothesis, Vitest, Testing Library, axe ile Playwright |
 | derleme ve CI | [`deploy`](deploy), [`.github/workflows`](.github/workflows) | Docker Compose, uv, npm, Ruff, mypy, ESLint, Prettier, GitHub Actions |

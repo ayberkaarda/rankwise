@@ -211,7 +211,7 @@ At a width of 390 pixels, the settings, the rank map and the times fold into sin
 | evaluation | [`backend/src/rankwise/evaluation`](backend/src/rankwise/evaluation) | Recall, MRR and nDCG, paired bootstrap with NumPy, golden sets in YAML |
 | embeddings | [`backend/src/rankwise/embedding`](backend/src/rankwise/embedding) | ONNX Runtime on the CPU, `BAAI/bge-small-en-v1.5` (384 dimensions) |
 | database | [`backend/migrations`](backend/migrations) | PostgreSQL 16 with pgvector, holds all data of the app; Alembic migrations |
-| web | [`web`](web) | React 19, TypeScript 6, Vite 8, wouter, valibot, highlight.js through lowlight; served by nginx |
+| web | [`web`](web) | React 19, TypeScript 6, Vite 8, wouter, valibot; served by nginx |
 | observability | [`deploy/observability`](deploy/observability) | OpenTelemetry SDK and collector, Prometheus, Tempo, Grafana |
 | tests | [`backend/tests`](backend/tests), [`web/e2e`](web/e2e) | pytest, Hypothesis, Vitest, Testing Library, Playwright with axe |
 | build and CI | [`deploy`](deploy), [`.github/workflows`](.github/workflows) | Docker Compose, uv, npm, Ruff, mypy, ESLint, Prettier, GitHub Actions |

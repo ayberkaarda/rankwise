@@ -6,6 +6,7 @@ import { poll } from './poll';
 export interface Polled<Value> {
   /** The last answer. It stays while a later request fails. */
   value: Value | null;
+  /** Why the last request failed. With a value, that value may be out of date. */
   error: ApiError | null;
   retry: () => void;
 }
@@ -39,8 +40,7 @@ export function usePolled<Value>(
           if (signal.aborted) return false;
           const problem = toApiError(reason);
           setError(problem);
-          // What is not there will not appear. Everything else is worth another try.
-          if (problem.status === 404) return false;
+          if (problem.isFinal) return false;
           throw reason;
         }
       }),

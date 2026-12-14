@@ -9,8 +9,19 @@ from time import perf_counter
 from typing import Any
 
 from psycopg.errors import QueryCanceled
-from sqlalchemy import ARRAY, JSON, ColumnElement, Integer, Text, case, cast, func, select
-from sqlalchemy.dialects.postgresql import TSQUERY
+from sqlalchemy import (
+    ARRAY,
+    JSON,
+    ColumnElement,
+    Integer,
+    Text,
+    case,
+    cast,
+    func,
+    literal,
+    select,
+)
+from sqlalchemy.dialects.postgresql import TSQUERY, aggregate_order_by
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -159,16 +170,18 @@ class _Search:
 
         The two sides and the explanation see different snapshots of the database. An ingestion
         replaces chunks with new rows, so a chunk that changed shows up as two row ids for one key
-        or as a row that is gone. One transaction with one snapshot is immune to that, but runs the
-        sides one after the other.
+        or as a row that is gone. If one side found nothing, the rows may not show it, so the
+        sources are compared too. One transaction with one snapshot is immune to all that, but runs
+        the sides one after the other.
         """
-        query, embedding, keyword, vector = await self._retrieve()
+        generation, query, embedding, keyword, vector = await self._retrieve()
         try:
             hits = self._fuse(keyword, vector)
-            if not hits:
-                return []
             async with self._connection() as connection:
-                return await self._explain(connection, query, hits)
+                results = await self._explain(connection, query, hits) if hits else []
+                if await self._generation(connection) != generation:
+                    raise _ChangedError
+                return results
         except _ChangedError:
             pass
         async with self._connection(one_snapshot=True) as connection:
@@ -184,21 +197,40 @@ class _Search:
             self.engine, self.config, self.timeout_seconds, one_snapshot=one_snapshot
         )
 
+    async def _generation(self, connection: AsyncConnection) -> str | None:
+        """Identify the stored chunks of all sources that are searched.
+
+        Replacing the chunks of a source sets its `ingested_at` in the same transaction. A single
+        mode needs no comparison, because all its candidates come from one statement.
+        """
+        if self.config.mode is not SearchMode.HYBRID:
+            return None
+        times = func.string_agg(
+            cast(Source.ingested_at, Text), aggregate_order_by(literal(","), Source.id)
+        )
+        statement = select(func.md5(times))
+        if self.config.source_id is not None:
+            statement = statement.where(Source.id == self.config.source_id)
+        generation: str | None = await connection.scalar(statement)
+        return generation
+
     async def _retrieve(
         self,
-    ) -> tuple[KeywordQuery, FloatArray | None, CandidateList, CandidateList]:
+    ) -> tuple[str | None, KeywordQuery, FloatArray | None, CandidateList, CandidateList]:
         """Run the sides that the mode needs, at the same time and each on its own connection.
 
         No task waits for a connection while it holds one, so a small pool cannot deadlock.
         """
         parsed: asyncio.Future[KeywordQuery] = asyncio.get_running_loop().create_future()
 
-        async def run_keyword() -> CandidateList:
+        async def run_keyword() -> tuple[str | None, CandidateList]:
             async with self._connection() as connection:
+                # Before either side reads a chunk: the vector side waits for the parsed query.
+                generation = await self._generation(connection)
                 # The vector side needs the requirements of the query too.
                 query = await parse_query(connection, self.query)
                 parsed.set_result(query)
-                return await self._keyword(connection, query)
+                return generation, await self._keyword(connection, query)
 
         async def run_vector() -> tuple[FloatArray | None, CandidateList]:
             embedding = await self._embed()
@@ -211,7 +243,8 @@ class _Search:
         async with asyncio.TaskGroup() as tasks:
             keyword = tasks.create_task(run_keyword())
             vector = tasks.create_task(run_vector())
-        return parsed.result(), vector.result()[0], keyword.result(), vector.result()[1]
+        generation, keywords = keyword.result()
+        return generation, parsed.result(), vector.result()[0], keywords, vector.result()[1]
 
     async def _embed(self) -> FloatArray | None:
         if self.embedder is None or self.config.mode is SearchMode.KEYWORD:

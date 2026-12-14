@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import nullcontext
 
 import pytest
 from sqlalchemy import func, select
@@ -12,6 +13,7 @@ from rankwise.db.models import (
     EvalQuery,
     EvalSet,
     Experiment,
+    ExperimentComparison,
     ExperimentQueryResult,
     ExperimentResult,
     Metric,
@@ -235,4 +237,31 @@ async def test_only_one_version_of_an_eval_set_is_current(session: AsyncSession)
     session.add(another)
 
     with pytest.raises(IntegrityError, match="uq_eval_set_current_name"):
+        await session.flush()
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "valid"),
+    [(-0.1, 0.1, True), (None, None, True), (0.1, -0.1, False), (None, 0.1, False)],
+)
+async def test_a_comparison_has_a_whole_interval_or_none(
+    session: AsyncSession, low: float | None, high: float | None, valid: bool
+) -> None:
+    experiment, _ = await _add_experiment(session)
+    session.add(
+        ExperimentComparison(
+            experiment_id=experiment.id,
+            variant_label="a",
+            baseline_label="b",
+            delta=0.0,
+            ci_low=low,
+            ci_high=high,
+        )
+    )
+
+    with (
+        nullcontext()
+        if valid
+        else pytest.raises(IntegrityError, match="ck_experiment_comparison_interval")
+    ):
         await session.flush()

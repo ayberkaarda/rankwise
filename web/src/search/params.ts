@@ -14,17 +14,22 @@ const DEFAULTS: SearchParams = {
   source: null,
 };
 
+/**
+ * Read a raw query string. The text and the balance stay exactly as they are, because an experiment links
+ * to the very search that it measured.
+ */
 export function parseParams(search: string): SearchParams {
   const query = new URLSearchParams(search);
   const mode = query.get('mode');
   const k = Number(query.get('k'));
-  const alpha = Number.parseFloat(query.get('alpha') ?? '');
+  const alpha = Number(query.get('alpha')?.trim() || Number.NaN);
+  const text = query.get('q') ?? '';
   return {
-    q: query.get('q')?.trim() ?? '',
+    q: text.trim() ? text : '',
     k: RESULT_COUNTS.find((count) => count === k) ?? DEFAULTS.k,
     mode: mode === 'keyword' || mode === 'vector' ? mode : DEFAULTS.mode,
     fusion: query.get('fusion') === 'weighted' ? 'weighted' : DEFAULTS.fusion,
-    alpha: alpha >= 0 && alpha <= 1 ? Math.round(alpha * 100) / 100 : DEFAULTS.alpha,
+    alpha: alpha >= 0 && alpha <= 1 ? alpha : DEFAULTS.alpha,
     source: query.get('source') || null,
   };
 }

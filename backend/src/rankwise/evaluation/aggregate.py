@@ -50,8 +50,9 @@ class Comparison(TypedDict):
     baseline: str
     metric: Literal["ndcg@10"]
     delta: float
-    ci_low: float
-    ci_high: float
+    # Null for a single query, which says nothing about how much queries differ.
+    ci_low: float | None
+    ci_high: float | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,7 +102,7 @@ def aggregate(variants: Sequence[VariantMeasurements]) -> ExperimentAggregate:
     """Summarize equally weighted queries and pool the measured latencies within each variant.
 
     Break nDCG@10 ties by ascending label. Leave comparisons empty for the baseline itself
-    and for experiments without a keyword or vector variant.
+    and for experiments without a keyword or vector variant, and their intervals for a single query.
     """
     if not variants:
         raise ValueError("at least one variant is required")
@@ -122,7 +123,9 @@ def aggregate(variants: Sequence[VariantMeasurements]) -> ExperimentAggregate:
         latencies = [sample for query in queries for sample in query.latencies_ms]
         comparison = None
         if baseline is not None and label != baseline:
-            ci_low, ci_high = paired_bootstrap_ndcg(scores[label], scores[baseline])
+            ci_low, ci_high = None, None
+            if len(query_ids) > 1:
+                ci_low, ci_high = paired_bootstrap_ndcg(scores[label], scores[baseline])
             comparison = Comparison(
                 baseline=baseline,
                 metric="ndcg@10",

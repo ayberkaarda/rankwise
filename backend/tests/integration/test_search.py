@@ -556,7 +556,58 @@ def _reingest(database_url: str, old: Passage, new_text: str) -> None:
                 embedding=HashEmbedder().embed_query(new_text),
             )
         )
+        connection.execute(
+            text("UPDATE source SET ingested_at = now() WHERE id = :id"), {"id": source_id}
+        )
     sync_engine.dispose()
+
+
+@pytest.mark.parametrize("new_text", ["yaml at last", "nothing of interest"])
+async def test_reingestion_is_noticed_when_the_keyword_side_found_nothing(
+    engine: AsyncEngine, database_url: str, new_text: str
+) -> None:
+    """No chunk is missing and none has two ids, so the rows alone do not give it away."""
+    await add_source(engine, [RETRY])
+    keyword_done = threading.Event()
+
+    @event.listens_for(engine.sync_engine, "after_cursor_execute")
+    def _watch(_connection: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        if "ts_rank_cd" in statement:
+            keyword_done.set()
+
+    class ReingestingEmbedder(HashEmbedder):
+        def embed_query(self, query: str) -> FloatArray:
+            assert keyword_done.wait(timeout=10)
+            _reingest(database_url, RETRY, new_text)
+            return super().embed_query(query)
+
+    response = await search(engine, ReingestingEmbedder(), "yaml", _config("hybrid"))
+
+    (result,) = response.results
+    assert result.text == new_text
+    assert (result.explain.keyword is not None) == ("yaml" in new_text)
+    assert result.explain.matched_terms == (["yaml"] if "yaml" in new_text else [])
+
+
+async def test_reingestion_is_noticed_when_neither_side_found_anything(
+    engine: AsyncEngine, database_url: str
+) -> None:
+    await add_source(engine, [RETRY])
+    keyword_done = threading.Event()
+
+    @event.listens_for(engine.sync_engine, "after_cursor_execute")
+    def _watch(_connection: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        # The query holds for the new text only, and both sides have just read the old one. The
+        # vector side looks again when it has too few candidates.
+        if "<=>" in statement and not keyword_done.is_set():
+            keyword_done.set()
+            _reingest(database_url, RETRY, "some yaml here")
+
+    response = await search(engine, HashEmbedder(), '"some yaml"', _config("hybrid"))
+
+    (result,) = response.results
+    assert result.text == "some yaml here"
+    assert result.explain.keyword is not None
 
 
 async def test_reingestion_between_the_sides_is_not_mixed(

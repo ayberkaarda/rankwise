@@ -108,6 +108,21 @@ def test_numerical_ties_break_by_label_for_winner_and_baseline() -> None:
                 }
 
 
+def test_a_single_query_gives_a_difference_without_an_interval() -> None:
+    """Every resample would be that query again, which looks like certainty."""
+    single = [replace(v, queries=v.queries[:1]) for v in (_HYBRID, _KEYWORD)]
+
+    hybrid, _ = aggregate(single).variants
+
+    assert hybrid.comparison == {
+        "baseline": "keyword",
+        "metric": "ndcg@10",
+        "delta": 0.75,
+        "ci_low": None,
+        "ci_high": None,
+    }
+
+
 def test_hybrid_only_experiment_has_no_baseline() -> None:
     result = aggregate([_HYBRID])
 
