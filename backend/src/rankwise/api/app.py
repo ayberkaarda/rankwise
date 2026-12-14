@@ -5,8 +5,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from rankwise import __version__
+from rankwise import __version__, telemetry
 from rankwise.api.errors import install_error_handlers
+from rankwise.api.queue_depth import report_queue_depth
 from rankwise.api.routers import health, search, sources
 from rankwise.config import Settings
 from rankwise.db.session import create_engine, create_session_factory
@@ -15,6 +16,7 @@ from rankwise.embedding.check import check_inference
 from rankwise.embedding.onnx import OnnxEmbedder
 
 logger = logging.getLogger(__name__)
+_SERVICE = "rankwise-api"
 
 
 def _load_model(settings: Settings) -> Embedder:
@@ -43,7 +45,7 @@ async def _prepare_embedder(settings: Settings, embedder: Embedder | None) -> Em
 def create_app(settings: Settings | None = None, embedder: Embedder | None = None) -> FastAPI:
     """Build the application. `embedder` replaces the bundled model, which tests use."""
     settings = settings or Settings()
-    logging.basicConfig(level=settings.log_level, format="%(levelname)s [%(name)s] %(message)s")
+    telemetry.configure_logging(_SERVICE, settings.log_level)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -53,7 +55,8 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
             app.state.engine = engine
             app.state.session_factory = create_session_factory(engine)
             app.state.embedder = await _prepare_embedder(settings, embedder)
-            yield
+            async with telemetry.telemetry(_SERVICE), report_queue_depth(engine):
+                yield
         finally:
             app.state.embedder = None
             await engine.dispose()
@@ -65,8 +68,10 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
         openapi_url="/api/openapi.json",
         docs_url="/api/docs",
         redoc_url=None,
+        telemetry=telemetry.FASTAPI_TELEMETRY,
     )
     install_error_handlers(app)
+    app.add_middleware(telemetry.TelemetryMiddleware)
     app.include_router(health.router, prefix="/api")
     app.include_router(sources.router, prefix="/api")
     app.include_router(search.router, prefix="/api")

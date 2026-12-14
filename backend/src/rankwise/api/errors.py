@@ -8,6 +8,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
+from rankwise import telemetry
+
 logger = logging.getLogger(__name__)
 
 
@@ -32,8 +34,9 @@ async def _handle_validation_error(_request: Request, exc: Exception) -> JSONRes
     return _error_response(HTTPStatus.UNPROCESSABLE_ENTITY, "validation_error", message)
 
 
-async def _handle_unexpected_error(_request: Request, exc: Exception) -> JSONResponse:
-    logger.error("unhandled error", exc_info=exc)
+async def _handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+    with telemetry.request_span(request.scope):
+        logger.error("unhandled error", exc_info=exc)
     return _error_response(
         HTTPStatus.INTERNAL_SERVER_ERROR, "internal_error", "Internal server error"
     )
