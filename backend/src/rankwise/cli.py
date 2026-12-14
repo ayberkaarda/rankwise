@@ -1,29 +1,59 @@
-"""Command line entry point: `rankwise worker` and `rankwise seed-demo`."""
+"""Command line entry point: `rankwise worker`, `rankwise seed-demo` and `rankwise load-golden`."""
 
 import argparse
 import asyncio
 import logging
 import sys
 from collections.abc import Coroutine, Sequence
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from rankwise.config import Settings
 from rankwise.db.session import create_engine, create_session_factory
 
+if TYPE_CHECKING:
+    from rankwise.evaluation.golden import GoldenSet
+
 
 async def _seed_demo(settings: Settings) -> None:
-    from rankwise.ingest.demo import DEMO_NAME, DEMO_URI
-    from rankwise.ingest.queue import submit_repository
+    from rankwise.evaluation.demo import seed_demo
 
+    golden = _read_golden(settings.demo_golden_file)
     engine = create_engine(settings.database_url)
     try:
         async with create_session_factory(engine).begin() as session:
-            submission = await submit_repository(
-                session, uri=DEMO_URI, identity=DEMO_URI, name=DEMO_NAME
-            )
+            lines = await seed_demo(session, golden)
     finally:
         await engine.dispose()
-    print(f"{DEMO_NAME}: {submission.status.value} as source {submission.id}")
+    print("\n".join(lines))
+
+
+async def _load_golden(settings: Settings, file: Path, source: str) -> None:
+    from rankwise.evaluation.golden import GoldenSetError
+    from rankwise.evaluation.sets import SourceNameError, find_source, import_golden
+
+    golden = _read_golden(file)
+    engine = create_engine(settings.database_url)
+    try:
+        async with create_session_factory(engine).begin() as session:
+            imported = await import_golden(session, golden, await find_source(session, source))
+    except (GoldenSetError, SourceNameError) as error:
+        sys.exit(f"{file}: {error}")
+    finally:
+        await engine.dispose()
+    state = "loaded" if imported.created else "unchanged"
+    print(f"{golden.name}: {len(golden.queries)} queries, {state} as evaluation set {imported.id}")
+
+
+def _read_golden(file: Path) -> "GoldenSet":
+    from rankwise.evaluation.golden import MAX_FILE_BYTES, GoldenSetError, load_golden
+
+    try:
+        with file.open("rb") as stream:
+            # One more than allowed, so that a longer file is still recognised as too large.
+            return load_golden(stream.read(MAX_FILE_BYTES + 1).decode("utf-8"))
+    except (GoldenSetError, OSError, UnicodeDecodeError) as error:
+        sys.exit(f"{file}: {error}")
 
 
 async def _worker(settings: Settings) -> None:
@@ -31,9 +61,6 @@ async def _worker(settings: Settings) -> None:
     from rankwise.ingest.worker import run_worker
 
     await run_worker(settings)
-
-
-_COMMANDS = {"worker": _worker, "seed-demo": _seed_demo}
 
 
 def _run(main: Coroutine[Any, Any, None]) -> None:
@@ -46,13 +73,24 @@ def _run(main: Coroutine[Any, Any, None]) -> None:
 def main(arguments: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="rankwise")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("worker", help="ingest queued sources until stopped")
-    commands.add_parser("seed-demo", help="queue the bundled demo corpus")
-    command: str = parser.parse_args(arguments).command
+    commands.add_parser("worker", help="ingest sources and run experiments until stopped")
+    commands.add_parser(
+        "seed-demo", help="queue the bundled demo corpus with its golden set and experiment"
+    )
+    load = commands.add_parser("load-golden", help="store a golden set for a source")
+    load.add_argument("file", type=Path, help="YAML file, see demo/golden/README.md")
+    load.add_argument("--source", required=True, help="name of the source with the relevant chunks")
+    options = parser.parse_args(arguments)
 
     settings = Settings()
     logging.basicConfig(level=settings.log_level, format="%(levelname)s [%(name)s] %(message)s")
-    _run(_COMMANDS[command](settings))
+    match options.command:
+        case "worker":
+            _run(_worker(settings))
+        case "seed-demo":
+            _run(_seed_demo(settings))
+        case "load-golden":
+            _run(_load_golden(settings, options.file, options.source))
 
 
 if __name__ == "__main__":
