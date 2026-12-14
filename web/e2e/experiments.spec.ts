@@ -47,7 +47,7 @@ test('start an experiment and wait for it', async ({ page }) => {
   await page.getByRole('textbox', { name: 'Alpha of Hybrid 0.7' }).fill('0.7');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Waiting for its turn' })).toBeVisible();
-  await expect(page.getByText('0 of 192 searches')).toBeVisible();
+  await expect(page.getByText('0 of 960 searches')).toBeVisible();
 });
 
 for (const theme of ['dark', 'light'] as const) {

@@ -187,9 +187,9 @@ function Progress({ experiment }: { experiment: Experiment }) {
         </div>
       )}
       <p className="small dim">
-        Results appear here when{' '}
-        {variants.length === 1 ? 'the variant is' : `all ${variants.length} variants are`} done. You
-        can leave this page.
+        Every variant searches each query once to score it and again to measure time. Results appear
+        here when {variants.length === 1 ? 'the variant is' : `all ${variants.length} variants are`}{' '}
+        done. You can leave this page.
       </p>
     </section>
   );
@@ -217,6 +217,10 @@ function Results({ experiment }: { experiment: Experiment }) {
             crosses zero the queries do not show which of the two is better.
           </p>
           <IntervalTable variants={variants} />
+          <p className="small dim after">
+            Each interval stands alone and is not adjusted for comparing several variants, so the
+            more variants there are, the likelier one of them looks different by chance.
+          </p>
         </section>
       )}
       <section aria-labelledby="metrics-title">
@@ -314,9 +318,9 @@ function QueryByQuery({ variants, queries, evalSet }: QueryByQueryProps) {
       <section aria-labelledby="queries-title">
         <h2 id="queries-title">Queries</h2>
         <p className="lede small">
-          nDCG@10, with the position of the first relevant result. A score opens its query in Search
-          with the mode, fusion and balance of that variant, and the query itself opens as {a.label}
-          . Search uses its own RRF k, candidates and ef_search.
+          nDCG@10, with the position of the first relevant result. A score opens its query in
+          Search, in {evalSet.source_name} and with the mode, fusion and balance of that variant.
+          The query itself opens as {a.label}. Search uses its own RRF k, candidates and ef_search.
         </p>
         <QueryTable variants={variants} duels={duels} compared={a} evalSet={evalSet} />
       </section>

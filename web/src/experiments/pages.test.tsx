@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
 
 import { App } from '../App';
-import { finishedExperiment } from '../test/experiments';
+import { finishedExperiment, SOURCE } from '../test/experiments';
 import { failure, stubFetch } from '../test/fetch';
 
 function open(path: string) {
@@ -65,6 +65,9 @@ test('shows every interval with its values and what they mean', async () => {
   }
   expect(screen.getByText(/has the highest nDCG@10/)).toHaveTextContent(/^Vector has/);
   expect(screen.queryByText('Better')).not.toBeInTheDocument();
+  expect(section).toHaveTextContent(
+    'Each interval stands alone and is not adjusted for comparing several variants',
+  );
 });
 
 test('the query chart is one tab stop and arrow keys read each query', async () => {
@@ -99,19 +102,15 @@ test('the compared pair drives the chart, the tally and the order of queries', a
 });
 
 test('a query opens in Search with the settings of its variant', async () => {
-  const { api } = stubFetch();
-  const source = api.sources[1]?.id ?? '';
-  api.experiments = api.experiments.map((experiment) => ({
-    ...experiment,
-    eval_set: { ...experiment.eval_set, source_id: source },
-  }));
+  stubFetch();
   open('/experiments/exp-helps');
   const row = await screen.findByRole('row', { name: /^memory grows while downloading/ });
   const href = (name: RegExp) => within(row).getByRole('link', { name }).getAttribute('href');
   expect(href(/as Hybrid 0\.7$/)).toBe(
-    `/?q=memory+grows+while+downloading&fusion=weighted&alpha=0.7&source=${source}`,
+    `/?q=memory+grows+while+downloading&fusion=weighted&alpha=0.7&source=${SOURCE}`,
   );
-  expect(href(/as Keyword$/)).toContain('&mode=keyword');
+  expect(href(/as Keyword$/)).toContain(`&mode=keyword&source=${SOURCE}`);
+  expect(screen.getByText(/opens its query in Search, in courier/)).toBeVisible();
   expect(href(/as Hybrid RRF$/)).not.toContain('fusion');
   expect(href(/^0\.30 9th first hit, search memory/)).toContain('mode=keyword');
 });
@@ -146,8 +145,9 @@ test('one variant or one kind of query leaves out what needs two', async () => {
 test('follows a running experiment until its results are there', async () => {
   const { api } = stubFetch();
   open('/experiments/exp-running');
-  expect(await screen.findByRole('progressbar')).toHaveAttribute('aria-valuenow', '60');
-  expect(screen.getByText('60 of 144 searches')).toBeVisible();
+  expect(await screen.findByRole('progressbar')).toHaveAttribute('aria-valuenow', '300');
+  expect(screen.getByText('300 of 720 searches')).toBeVisible();
+  expect(screen.getByText(/once to score it and again to measure time/)).toBeVisible();
   api.experiments = [{ ...finishedExperiment('helps'), id: 'exp-running' }];
   expect(
     await screen.findByText(/has the highest nDCG@10/, undefined, { timeout: 4000 }),

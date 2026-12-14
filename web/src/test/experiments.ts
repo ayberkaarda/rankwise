@@ -80,6 +80,12 @@ function randomSequence(seed: number): () => number {
   };
 }
 
+/** The source of the query set, by the id that the mock API gives it. */
+export const SOURCE = '0b6f3c52-5f0e-4d53-9a39-8d4f6ad0c001';
+
+/** One pass scores a ranking and the others measure its time. */
+const PASSES = 5;
+
 type Rank = number | null;
 
 /** How the mock turns the two single rankings into a fused one. */
@@ -215,9 +221,13 @@ export function finishedExperiment(
       id: 'set-1',
       name: 'courier golden set',
       query_count: rows.length,
-      source_id: null,
+      source_id: SOURCE,
+      source_name: 'courier',
     },
-    progress: { done: rows.length * labels.length, total: rows.length * labels.length },
+    progress: {
+      done: rows.length * labels.length * PASSES,
+      total: rows.length * labels.length * PASSES,
+    },
     variants: labels.map((label) => {
       const base = baseline === undefined ? [] : column(baseline, 'ndcg@10');
       const differences = column(label, 'ndcg@10').map(
@@ -283,8 +293,14 @@ function unfinished(
     status: 'queued',
     error: null,
     created_at: at(0, 14, 20),
-    eval_set: { id: 'set-1', name: 'courier golden set', query_count: 48, source_id: null },
-    progress: { done: 0, total: 48 * labels.length },
+    eval_set: {
+      id: 'set-1',
+      name: 'courier golden set',
+      query_count: 48,
+      source_id: SOURCE,
+      source_name: 'courier',
+    },
+    progress: { done: 0, total: 48 * labels.length * PASSES },
     variants: labels.map((label) => ({
       label,
       config: CONFIGS[label] ?? config('hybrid', 'rrf', null),
@@ -304,7 +320,7 @@ export function sampleExperiments(): Experiment[] {
   return [
     unfinished('exp-running', 'Fusion strategies', THREE, {
       status: 'running',
-      progress: { done: 60, total: 144 },
+      progress: { done: 300, total: 720 },
     }),
     finishedExperiment('helps'),
     { ...finishedExperiment('hurts'), name: 'The same on other data', created_at: at(1, 17, 48) },
@@ -341,7 +357,7 @@ export function queued(id: string, { name, variants }: NewExperiment): Experimen
   const experiment = unfinished(id, name, [], { created_at: new Date().toISOString() });
   return {
     ...experiment,
-    progress: { done: 0, total: variants.length * 48 },
+    progress: { done: 0, total: variants.length * 48 * PASSES },
     variants: variants.map(({ label, ...rest }) => ({
       label,
       config: rest,

@@ -1,7 +1,7 @@
 import type { NewExperiment } from '../api/client';
 import type { SearchResponse, SearchResult, Source, SourceProgress } from '../api/schemas';
 import { CORPUS, unmark } from './corpus';
-import { queued, sampleExperiments, summarise } from './experiments';
+import { queued, sampleExperiments, SOURCE as COURIER, summarise } from './experiments';
 
 /**
  * Answers API calls from memory, with the fusion formulas of the real backend, so the numbers on a page
@@ -12,7 +12,6 @@ export interface MockReply {
   body: unknown;
 }
 
-const COURIER = '0b6f3c52-5f0e-4d53-9a39-8d4f6ad0c001';
 const FIELD_GUIDE = '0b6f3c52-5f0e-4d53-9a39-8d4f6ad0c002';
 const GATEHOUSE = '0b6f3c52-5f0e-4d53-9a39-8d4f6ad0c003';
 const LEDGERLINE = '0b6f3c52-5f0e-4d53-9a39-8d4f6ad0c004';
@@ -180,6 +179,13 @@ export class MockApi {
         ? { ...source, status: 'ready', chunk_count: 1060, languages: { go: 1060 } }
         : source,
     );
+  }
+
+  /** Let a source be ready although the worker could not read all of its files. */
+  finishPartly(name: string, error: string) {
+    this.finish(name);
+    const id = this.sources.find((source) => source.name === name)?.id ?? '';
+    this.progress.set(id, { error, chunks_by_kind: KINDS });
   }
 
   /** Let the worker give up on a source. */
