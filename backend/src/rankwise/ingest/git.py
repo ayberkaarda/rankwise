@@ -5,7 +5,8 @@ read straight from the object database, so there are no hooks, no filters (LFS),
 symbolic links to follow and no path that could leave a directory.
 
 The server is as untrusted as the content. It can point Git to other hosts and send as much as it
-likes, so connections are limited to one origin, and time, memory, disk and messages are bounded.
+likes, so connections are limited to one origin, time, memory and disk are bounded, and stderr is
+discarded.
 """
 
 import logging
@@ -37,7 +38,6 @@ _MAX_TREE_RECORD_BYTES = 8192
 _WATCH_INTERVAL_SECONDS = 0.2
 # For each process of Git. Downloading a pack of 350 MB took 90 MB.
 _MAX_PROCESS_MEMORY_BYTES = 256 * 1024 * 1024
-_MAX_ERROR_BYTES = 2000
 # Nothing listens there, so whatever is sent to this proxy fails.
 _DEAD_PROXY = "http://127.0.0.1:1"
 _REGULAR_FILE_MODES = frozenset({b"100644", b"100755"})
@@ -228,12 +228,12 @@ class RemoteRepository:
                 env=self._environment(),
                 stdin=subprocess.PIPE if with_input else subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                # Git may relay arbitrary server text through its diagnostics.
+                stderr=subprocess.DEVNULL,
                 start_new_session=True,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             ) as process,
             _Watchdog(process, self._violation) as watchdog,
-            _ErrorTail(process) as errors,
         ):
             assert process.stdout is not None  # noqa: S101 - a pipe was requested
             try:
@@ -256,10 +256,7 @@ class RemoteRepository:
                 # A limit of the system may have stopped Git before the watchdog looked.
                 if violation := self._violation():
                     raise IngestError(violation)
-                raise _GitFailedError(
-                    f"git {arguments[0]} exited with {status}: "
-                    f"{_without_address(errors.read_text(), self._remote.url)}"
-                )
+                raise _GitFailedError(f"git {arguments[0]} exited with {status}")
 
     def _limited_git(self) -> list[str]:
         """The command line up to Git's options. Its helpers inherit the limits."""
@@ -301,14 +298,6 @@ class RemoteRepository:
         }
 
 
-def _without_address(text: str, url: str) -> str:
-    """What Git itself said, fit for a log: no URL, no host and nothing that the server wrote."""
-    lines = [line for line in text.splitlines() if not line.startswith("remote:")]
-    text = re.sub(r"\w+://[^\s']+", "<url>", "\n".join(lines))
-    host = urlsplit(url).hostname
-    return text.replace(host, "<host>") if host else text
-
-
 def _only_origin(url: str) -> dict[str, str]:
     """Let Git and its helpers connect to the origin of this URL and to nothing else.
 
@@ -319,32 +308,6 @@ def _only_origin(url: str) -> dict[str, str]:
     if parts.scheme not in ("http", "https"):
         return {}
     return {"http.proxy": _DEAD_PROXY, f"http.{parts.scheme}://{parts.netloc}/.proxy": ""}
-
-
-class _ErrorTail:
-    """Reads the error output while it is written and keeps the end, where the reason is."""
-
-    def __init__(self, process: subprocess.Popen[bytes]) -> None:
-        assert process.stderr is not None  # noqa: S101 - a pipe was requested
-        self._stream = process.stderr
-        self._tail = b""
-        self._thread = threading.Thread(target=self._drain, daemon=True)
-
-    def __enter__(self) -> "_ErrorTail":
-        self._thread.start()
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        self._thread.join()
-
-    def _drain(self) -> None:
-        while block := self._stream.read1(64 * 1024):  # type: ignore[attr-defined]
-            self._tail = (self._tail + block)[-_MAX_ERROR_BYTES:]
-
-    def read_text(self) -> str:
-        """Wait for the process to close its error output first."""
-        self._thread.join()
-        return self._tail.decode(errors="replace").strip()
 
 
 class _Watchdog:
