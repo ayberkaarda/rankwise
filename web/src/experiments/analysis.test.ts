@@ -1,14 +1,14 @@
 import { expect, test } from 'vitest';
 
-import { finishedExperiment } from '../test/experiments';
+import { finishedExperiment, parsed } from '../test/experiments';
 import { defaultPair, duels, leaders, measuredVariants, misses, slowestTick } from './analysis';
 
-const experiment = finishedExperiment('helps');
+const experiment = parsed(finishedExperiment('helps'));
 const variants = measuredVariants(experiment);
 
 test('compares the best challenger with the best single mode, whoever wins', () => {
   const labels = (blend: 'helps' | 'hurts') =>
-    defaultPair(measuredVariants(finishedExperiment(blend)))?.map(({ label }) => label);
+    defaultPair(measuredVariants(parsed(finishedExperiment(blend))))?.map(({ label }) => label);
   expect(labels('helps')).toEqual(['Hybrid 0.7', 'Vector']);
   expect(labels('hurts')?.[1]).toBe('Vector');
   expect(defaultPair(variants.slice(0, 1))).toBeNull();
@@ -40,7 +40,10 @@ test('counts the variants that missed a query', () => {
     query_id: 'q',
     query: 'q',
     category: 'c',
-    by_variant: { a: score(null), b: score(3) },
+    by_variant: new Map([
+      ['a', score(null)],
+      ['b', score(3)],
+    ]),
   };
   expect(misses(query)).toBe(1);
 });

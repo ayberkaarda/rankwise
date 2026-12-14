@@ -6,7 +6,6 @@ import type { SearchResult } from '../api/schemas';
 import { find, respond } from '../test/results';
 import { scaleOf } from './explain';
 import { ResultCard } from './ResultCard';
-import { loadTokenizer } from './snippet/useTokens';
 
 function draw(change: Partial<SearchResult> = {}, symbol = 'RetryPolicy.next_delay') {
   const response = respond();
@@ -20,8 +19,7 @@ function draw(change: Partial<SearchResult> = {}, symbol = 'RetryPolicy.next_del
   );
 }
 
-test('line numbers and matches lie on the right text', async () => {
-  await loadTokenizer();
+test('line numbers and matches lie on the right text', () => {
   const { container } = draw();
   const list = screen.getByRole('list', { name: 'Code, lines 58 to 64' });
   const lines = within(list).getAllByRole('listitem');
@@ -37,8 +35,7 @@ test('shows the scope but not the path or a signature that is in view', () => {
   expect(container.querySelector('.context')).toHaveTextContent(/^class RetryPolicy$/);
 });
 
-test('markup in a chunk is text', async () => {
-  await loadTokenizer();
+test('markup in a chunk is text', () => {
   const text = 'x = "<img src=x onerror=alert(1)>"\n<script>alert(2)</script>';
   const start = text.indexOf('<script>');
   const { explain } = find(respond(), 'RetryPolicy.next_delay');
@@ -80,7 +77,6 @@ test('a chunk without a heading is named after its file', () => {
 });
 
 test('a huge line is cut around its match until it is asked for', async () => {
-  await loadTokenizer();
   const text = `def generated(): ${'call("retry") or '.repeat(4000)}`;
   const spans = [...text.matchAll(/retry/g)].map(({ index }): [number, number] => [
     index,

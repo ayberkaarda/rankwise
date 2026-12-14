@@ -34,7 +34,8 @@ export function SearchControls({ params, sources, onChange }: SearchControlsProp
 
   /** After the first search, a changed setting also takes the text as it now stands in the box. */
   function set(change: Partial<SearchParams>, gesture?: Gesture) {
-    onChange({ ...change, q: q && (text.trim() || q) }, gesture);
+    const typed = text === q ? q : text.trim();
+    onChange({ ...change, q: q && (typed || q) }, gesture);
   }
 
   const hybrid = mode === 'hybrid';

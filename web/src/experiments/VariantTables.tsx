@@ -172,7 +172,7 @@ export function CategoryTable({
         <tbody>
           {categories.map(({ category, query_count: count, by_variant: scores }) => {
             const best = leaders(
-              variants.map(({ label }) => [label, scores[label]?.['ndcg@10'] ?? 0]),
+              variants.map(({ label }) => [label, scores.get(label)?.['ndcg@10'] ?? 0]),
             );
             return (
               <tr key={category}>
@@ -184,7 +184,7 @@ export function CategoryTable({
                   <td key={label}>
                     <ScoreCell
                       series={config.mode}
-                      value={scores[label]?.['ndcg@10'] ?? 0}
+                      value={scores.get(label)?.['ndcg@10'] ?? 0}
                       best={best.has(label)}
                     />
                   </td>
@@ -204,7 +204,7 @@ const INTERVAL_STEPS = [0.05, 0.1, 0.2, 0.25, 0.5, 1];
  * The difference of each variant to the best single mode with its 95% interval. The scale has zero in the
  * middle, so a loss takes the same room as a win, and the numbers stand beside every line.
  */
-export function IntervalTable({ variants }: TableProps) {
+export function IntervalTable({ variants, queryCount }: TableProps & { queryCount: number }) {
   const baseline = baselineOf(variants);
   const compared = byQuality(variants).flatMap((variant) =>
     variant.comparison ? [{ variant, comparison: variant.comparison }] : [],
@@ -212,10 +212,9 @@ export function IntervalTable({ variants }: TableProps) {
   if (!baseline || compared.length === 0) return null;
 
   const farthest = Math.max(
-    ...compared.flatMap(({ comparison: { ci_low: low, ci_high: high } }) => [
-      Math.abs(low),
-      Math.abs(high),
-    ]),
+    ...compared.flatMap(({ comparison: { delta, ci_low: low, ci_high: high } }) =>
+      [delta, low ?? 0, high ?? 0].map(Math.abs),
+    ),
   );
   const limit = INTERVAL_STEPS.find((step) => farthest <= step) ?? 1;
   const at = (value: number) => percent((value + limit) / (2 * limit));
@@ -223,7 +222,7 @@ export function IntervalTable({ variants }: TableProps) {
   return (
     <>
       <p className="only-narrow meta after">
-        Lines are drawn from −{limit} to +{limit}, with zero in the middle.
+        The scale runs from −{limit} to +{limit}, with zero in the middle.
       </p>
       <table className="table middle stack intervals">
         <thead>
@@ -244,33 +243,32 @@ export function IntervalTable({ variants }: TableProps) {
         </thead>
         <tbody>
           {compared.map(({ variant, comparison }) => {
-            const finding = findingOf(comparison);
+            const finding = findingOf(comparison, queryCount);
+            const { delta, ci_low: low, ci_high: high } = comparison;
+            const interval = finding !== 'observed' && low !== null && high !== null;
             return (
               <tr key={variant.label}>
                 <th scope="row">
                   <VariantName variant={variant} variants={variants} />
                 </th>
                 <td className="num" data-label="Difference">
-                  <b>{signed(comparison.delta)}</b>
+                  <b>{signed(delta)}</b>
                 </td>
                 <td className="plot">
                   <span className={`whisker of-${variant.config.mode}`} aria-hidden="true">
-                    <i
-                      style={{
-                        left: at(comparison.ci_low),
-                        width: percent((comparison.ci_high - comparison.ci_low) / (2 * limit)),
-                      }}
-                    />
-                    <span style={{ left: at(comparison.delta) }}>
+                    {interval && (
+                      <i style={{ left: at(low), width: percent((high - low) / (2 * limit)) }} />
+                    )}
+                    <span style={{ left: at(delta) }}>
                       <Mark of={variant.config.mode} />
                     </span>
                   </span>
                 </td>
                 <td className="num" data-label="95% interval">
-                  {intervalText(comparison)}
+                  {interval ? intervalText(comparison) : <span className="dim">None</span>}
                 </td>
                 <td data-label={`Against ${baseline.label}`}>
-                  {finding === 'unclear' ? (
+                  {finding === 'unclear' || finding === 'observed' ? (
                     <span className="dim">{FINDINGS[finding]}</span>
                   ) : (
                     <b>{FINDINGS[finding]}</b>

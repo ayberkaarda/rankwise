@@ -1,6 +1,7 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 
 import { Mark } from '../components/Mark';
+import { sharePercent } from '../lib/format';
 import type { Gesture } from './useSearchResults';
 
 const DEBOUNCE_MS = 150;
@@ -43,8 +44,9 @@ export function BalanceSlider({ alpha, onChange }: BalanceSliderProps) {
     };
   }, []);
 
-  const keyword = Math.round((draft ?? 1 - alpha) * 100);
-  const vector = 100 - keyword;
+  const weight = draft ?? 1 - alpha;
+  const keyword = sharePercent(weight);
+  const vector = sharePercent(1 - weight);
 
   function commit(value: number) {
     clearTimeout(timer.current);
@@ -80,9 +82,9 @@ export function BalanceSlider({ alpha, onChange }: BalanceSliderProps) {
         min={0}
         max={1}
         step={0.05}
-        value={keyword / 100}
-        style={{ '--cut': `${keyword}%` } as CSSProperties}
-        aria-valuetext={`Vector ${vector}%, keyword ${keyword}%`}
+        value={weight}
+        style={{ '--cut': keyword } as CSSProperties}
+        aria-valuetext={`Vector ${vector}, keyword ${keyword}`}
         onPointerDown={() => {
           drag.current = { id: (lastGesture += 1), active: true };
         }}
@@ -96,10 +98,11 @@ export function BalanceSlider({ alpha, onChange }: BalanceSliderProps) {
       <div className="ends num">
         <span>
           <Mark of="keyword" />
-          Keyword {keyword}%
+          Keyword {keyword}
         </span>
         <span>
-          Vector {vector}%<Mark of="vector" />
+          Vector {vector}
+          <Mark of="vector" />
         </span>
       </div>
     </div>

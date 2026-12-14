@@ -75,9 +75,13 @@ def upgrade() -> None:
         sa.Column("variant_label", sa.Text(), nullable=False),
         sa.Column("baseline_label", sa.Text(), nullable=False),
         sa.Column("delta", sa.Float(), nullable=False),
-        sa.Column("ci_low", sa.Float(), nullable=False),
-        sa.Column("ci_high", sa.Float(), nullable=False),
-        sa.CheckConstraint("ci_low <= ci_high", name=op.f("ck_experiment_comparison_interval")),
+        sa.Column("ci_low", sa.Float(), nullable=True),
+        sa.Column("ci_high", sa.Float(), nullable=True),
+        sa.CheckConstraint(
+            "num_nulls(ci_low, ci_high) = 2 "
+            "OR num_nulls(ci_low, ci_high) = 0 AND ci_low <= ci_high",
+            name=op.f("ck_experiment_comparison_interval"),
+        ),
         sa.CheckConstraint(
             "variant_label <> baseline_label", name=op.f("ck_experiment_comparison_baseline")
         ),

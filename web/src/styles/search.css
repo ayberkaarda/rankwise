@@ -380,8 +380,7 @@
 }
 
 .tok-keyword,
-.tok-strong,
-.tok-heading {
+.tok-strong {
   font-weight: var(--w-strong);
 }
 

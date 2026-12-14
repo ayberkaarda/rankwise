@@ -338,7 +338,7 @@ legend.label {
   opacity: 1;
 }
 
-.input[aria-invalid='true'] {
+:is(.input, .select)[aria-invalid='true'] {
   border-color: var(--failed);
 }
 
