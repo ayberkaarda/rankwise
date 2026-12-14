@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     search_candidates: int = Field(default=50, ge=MAX_RESULTS)
     search_rrf_k: int = Field(default=60, ge=1)
     search_ef_search: int = Field(default=100, le=1000)
+    search_timeout_seconds: float = Field(default=10, gt=0)
 
     @model_validator(mode="after")
     def _check_ef_search(self) -> Self:

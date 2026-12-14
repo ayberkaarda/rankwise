@@ -54,14 +54,16 @@ class SearchConfig:
 class Timings(BaseModel):
     """Wall-clock milliseconds per stage, null for a stage that did not run.
 
-    A database stage includes waiting for a connection. Keyword overlaps with embed and vector, and
-    total also covers loading and explaining the results, so the stages do not add up to total.
+    Keyword and vector are the retrieval statements, and explain loads the chunks of the results
+    with their matched terms and spans. Keyword overlaps with embed and vector. Only total includes
+    parsing the query and waiting for connections. The stages therefore do not add up to total.
     """
 
     embed: float | None = None
     keyword: float | None = None
     vector: float | None = None
     fuse: float | None = None
+    explain: float | None = None
     total: float = 0.0
 
 

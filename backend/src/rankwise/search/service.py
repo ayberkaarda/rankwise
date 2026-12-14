@@ -1,19 +1,25 @@
 """One search, from the query text to explained results."""
 
 import asyncio
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager, nullcontext
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractAsyncContextManager, contextmanager
+from dataclasses import dataclass, field
 from time import perf_counter
+from typing import Any
 
-from sqlalchemy import ARRAY, ColumnElement, Integer, Text, cast, func, select
+from psycopg.errors import QueryCanceled
+from sqlalchemy import ARRAY, JSON, ColumnElement, Integer, Text, case, cast, func, select
 from sqlalchemy.dialects.postgresql import TSQUERY
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from rankwise.db.models import Chunk, Source
-from rankwise.embedding import Embedder
+from rankwise.embedding import Embedder, FloatArray
 from rankwise.search.candidates import CandidateList, keyword_candidates, vector_candidates
+from rankwise.search.connection import search_connection
 from rankwise.search.fusion import FusedHit, rrf_fuse, weighted_fuse
-from rankwise.search.highlight import fetch_tokens, find_spans
+from rankwise.search.highlight import find_spans, words_statement
 from rankwise.search.models import (
     Explanation,
     FusionMethod,
@@ -25,7 +31,7 @@ from rankwise.search.models import (
     Timings,
     VectorExplanation,
 )
-from rankwise.search.query import KeywordQuery, Term, parse_query, validate_query
+from rankwise.search.query import KeywordQuery, parse_query, validate_query
 
 _RESULT_COLUMNS = (
     Chunk.id,
@@ -43,9 +49,21 @@ _RESULT_COLUMNS = (
 )
 _NO_CANDIDATES = CandidateList([], {})
 
+# One inference already uses several cores. Unlike a semaphore, the pool also counts an inference
+# whose search was cancelled, because a running one cannot be stopped.
+_INFERENCE = ThreadPoolExecutor(max_workers=2, thread_name_prefix="embed-query")
+
 
 class EmbedderUnavailableError(Exception):
     """The search mode needs the embedding model, which did not load."""
+
+
+class SearchTimeoutError(Exception):
+    """The search took longer than its time budget."""
+
+
+class _ChangedError(Exception):
+    """An ingestion replaced a chunk while the search was using it."""
 
 
 async def search(
@@ -55,23 +73,33 @@ async def search(
     config: SearchConfig,
     *,
     limit: int = 10,
+    timeout_seconds: float = 10,
 ) -> SearchResponse:
     """Return up to `limit` results, best first.
 
-    Raises ValueError for a query or limit that cannot be searched with.
+    Raises ValueError for a query or limit that cannot be searched with, and SearchTimeoutError.
     """
     query = validate_query(query)
     if limit < 1:
         raise ValueError("limit must be at least 1")
     if embedder is None and config.mode is not SearchMode.KEYWORD:
         raise EmbedderUnavailableError
+    run = _Search(engine, embedder, query, config, limit, timeout_seconds)
+    try:
+        # The statement timeout alone would not cover the sum of all statements, nor waiting for a
+        # connection or the model.
+        async with asyncio.timeout(timeout_seconds) as deadline:
+            with run.timed("total"):
+                results = await run.results()
+    except TimeoutError as error:
+        if not deadline.expired():
+            raise
+        raise SearchTimeoutError from error
+    except (DBAPIError, ExceptionGroup) as error:
+        if not _is_statement_timeout(error):
+            raise
+        raise SearchTimeoutError from error
     hybrid = config.mode is SearchMode.HYBRID
-    timings = Timings()
-    with _timed(timings, "total"):
-        keyword_query, keyword, vector = await _retrieve(engine, embedder, query, config, timings)
-        hits = _fuse(keyword, vector, config, limit, timings)
-        chunk_ids = keyword.chunk_ids | vector.chunk_ids
-        results = await _explain(engine, hits, chunk_ids, keyword_query, hybrid)
     return SearchResponse(
         query=query,
         mode=config.mode,
@@ -80,160 +108,210 @@ async def search(
         alpha=config.alpha if hybrid else None,
         rrf_k=config.rrf_k,
         candidates=config.candidates,
-        timings_ms=timings,
+        timings_ms=run.timings,
         results=results,
     )
 
 
-@contextmanager
-def _timed(timings: Timings, stage: str) -> Iterator[None]:
-    start = perf_counter()
-    yield
-    setattr(timings, stage, (perf_counter() - start) * 1000)
+def _is_statement_timeout(error: Exception) -> bool:
+    if isinstance(error, ExceptionGroup):
+        return any(_is_statement_timeout(inner) for inner in error.exceptions)
+    return isinstance(error, DBAPIError) and isinstance(error.orig, QueryCanceled)
 
 
-async def _retrieve(
-    engine: AsyncEngine,
-    embedder: Embedder | None,
-    query: str,
-    config: SearchConfig,
-    timings: Timings,
-) -> tuple[KeywordQuery, CandidateList, CandidateList]:
-    """Run the sides that the mode needs, at the same time and each on its own connection.
+@dataclass(slots=True)
+class _Search:
+    engine: AsyncEngine
+    embedder: Embedder | None
+    query: str
+    config: SearchConfig
+    limit: int
+    timeout_seconds: float
+    timings: Timings = field(default_factory=Timings)
 
-    No task waits for a connection while it holds one, so a small pool cannot deadlock.
-    """
-    parsed: asyncio.Future[KeywordQuery] = asyncio.get_running_loop().create_future()
+    @contextmanager
+    def timed(self, stage: str) -> Iterator[None]:
+        start = perf_counter()
+        yield
+        setattr(self.timings, stage, (perf_counter() - start) * 1000)
 
-    async def run_keyword() -> CandidateList:
-        searched = config.mode is not SearchMode.VECTOR
-        with _timed(timings, "keyword") if searched else nullcontext():
-            async with engine.connect() as connection:
-                # The vector side needs the exclusions too.
-                keyword_query = await parse_query(connection, query)
-                parsed.set_result(keyword_query)
-                if not searched:
-                    return _NO_CANDIDATES
-                return await keyword_candidates(connection, keyword_query, config)
+    async def results(self) -> list[SearchResult]:
+        """Search on two connections, and again on one if an ingestion interfered.
 
-    async def run_vector() -> CandidateList:
-        if embedder is None or config.mode is SearchMode.KEYWORD:
+        The two sides and the explanation see different snapshots of the database. An ingestion
+        replaces chunks with new rows, so a chunk that changed shows up as two row ids for one key
+        or as a row that is gone. One transaction with one snapshot is immune to that, but runs the
+        sides one after the other.
+        """
+        query, embedding, keyword, vector = await self._retrieve()
+        try:
+            hits = self._fuse(keyword, vector)
+            if not hits:
+                return []
+            async with self._connection() as connection:
+                return await self._explain(connection, query, hits)
+        except _ChangedError:
+            pass
+        async with self._connection(one_snapshot=True) as connection:
+            keyword = await self._keyword(connection, query)
+            vector = await self._vector(connection, query, embedding)
+            hits = self._fuse(keyword, vector)
+            return await self._explain(connection, query, hits) if hits else []
+
+    def _connection(
+        self, *, one_snapshot: bool = False
+    ) -> AbstractAsyncContextManager[AsyncConnection]:
+        return search_connection(
+            self.engine, self.config, self.timeout_seconds, one_snapshot=one_snapshot
+        )
+
+    async def _retrieve(
+        self,
+    ) -> tuple[KeywordQuery, FloatArray | None, CandidateList, CandidateList]:
+        """Run the sides that the mode needs, at the same time and each on its own connection.
+
+        No task waits for a connection while it holds one, so a small pool cannot deadlock.
+        """
+        parsed: asyncio.Future[KeywordQuery] = asyncio.get_running_loop().create_future()
+
+        async def run_keyword() -> CandidateList:
+            async with self._connection() as connection:
+                # The vector side needs the requirements of the query too.
+                query = await parse_query(connection, self.query)
+                parsed.set_result(query)
+                return await self._keyword(connection, query)
+
+        async def run_vector() -> tuple[FloatArray | None, CandidateList]:
+            embedding = await self._embed()
+            if embedding is None:
+                return None, _NO_CANDIDATES
+            query = await parsed
+            async with self._connection() as connection:
+                return embedding, await self._vector(connection, query, embedding)
+
+        async with asyncio.TaskGroup() as tasks:
+            keyword = tasks.create_task(run_keyword())
+            vector = tasks.create_task(run_vector())
+        return parsed.result(), vector.result()[0], keyword.result(), vector.result()[1]
+
+    async def _embed(self) -> FloatArray | None:
+        if self.embedder is None or self.config.mode is SearchMode.KEYWORD:
+            return None
+        with self.timed("embed"):
+            loop = asyncio.get_running_loop()
+            return await loop.run_in_executor(_INFERENCE, self.embedder.embed_query, self.query)
+
+    async def _keyword(self, connection: AsyncConnection, query: KeywordQuery) -> CandidateList:
+        if self.config.mode is SearchMode.VECTOR or query.match is None or query.rank is None:
             return _NO_CANDIDATES
-        with _timed(timings, "embed"):
-            embedding = await asyncio.to_thread(embedder.embed_query, query)
-        keyword_query = await parsed
-        with _timed(timings, "vector"):
-            async with engine.connect() as connection:
-                return await vector_candidates(connection, embedding, keyword_query, config)
+        with self.timed("keyword"):
+            return await keyword_candidates(connection, query.match, query.rank, self.config)
 
-    async with asyncio.TaskGroup() as tasks:
-        keyword = tasks.create_task(run_keyword())
-        vector = tasks.create_task(run_vector())
-    return parsed.result(), keyword.result(), vector.result()
+    async def _vector(
+        self, connection: AsyncConnection, query: KeywordQuery, embedding: FloatArray | None
+    ) -> CandidateList:
+        if embedding is None:
+            return _NO_CANDIDATES
+        with self.timed("vector"):
+            return await vector_candidates(connection, embedding, query.required, self.config)
 
+    def _fuse(self, keyword: CandidateList, vector: CandidateList) -> list[tuple[int, FusedHit]]:
+        """Return the best hits with their chunk ids."""
+        shared = keyword.chunk_ids.keys() & vector.chunk_ids.keys()
+        if any(keyword.chunk_ids[key] != vector.chunk_ids[key] for key in shared):
+            raise _ChangedError
+        chunk_ids = keyword.chunk_ids | vector.chunk_ids
+        sides = (keyword.candidates, vector.candidates)
+        if self.config.mode is not SearchMode.HYBRID:
+            # The other side is empty, so this keeps the order and the ranks of the only one.
+            hits = rrf_fuse(*sides, limit=self.limit)
+        else:
+            with self.timed("fuse"):
+                if self.config.fusion is FusionMethod.RRF:
+                    hits = rrf_fuse(*sides, k=self.config.rrf_k, limit=self.limit)
+                else:
+                    hits = weighted_fuse(*sides, alpha=self.config.alpha, limit=self.limit)
+        return [(chunk_ids[hit.key], hit) for hit in hits]
 
-def _fuse(
-    keyword: CandidateList,
-    vector: CandidateList,
-    config: SearchConfig,
-    limit: int,
-    timings: Timings,
-) -> list[FusedHit]:
-    sides = (keyword.candidates, vector.candidates)
-    if config.mode is not SearchMode.HYBRID:
-        # The other side is empty, so this keeps the order and the ranks of the only one.
-        return rrf_fuse(*sides, limit=limit)
-    with _timed(timings, "fuse"):
-        if config.fusion is FusionMethod.RRF:
-            return rrf_fuse(*sides, k=config.rrf_k, limit=limit)
-        return weighted_fuse(*sides, alpha=config.alpha, limit=limit)
-
-
-async def _explain(
-    engine: AsyncEngine,
-    hits: list[FusedHit],
-    chunk_ids: dict[str, int],
-    query: KeywordQuery,
-    hybrid: bool,
-) -> list[SearchResult]:
-    """Load the chunks of the hits and say why each one is there.
-
-    A chunk that a re-ingestion removed after it was ranked is left out.
-    """
-    if not hits:
-        return []
-    async with engine.connect() as connection:
-        ids = [chunk_ids[hit.key] for hit in hits]
-        rows = await connection.execute(
-            select(*_RESULT_COLUMNS, _matched_terms(query.terms).label("matched"))
-            .join(Source, Source.id == Chunk.source_id)
-            .where(Chunk.id.in_(ids))
-        )
-        chunks = {row.id: row for row in rows}
-        tokens = await fetch_tokens(connection, [row.id for row in chunks.values() if row.matched])
-
-    results: list[SearchResult] = []
-    for hit in hits:
-        row = chunks.get(chunk_ids[hit.key])
-        if row is None:
-            continue
-        terms = [query.terms[number - 1] for number in row.matched]
-        score = hit.score
-        if not hybrid:
-            (side,) = filter(None, (hit.keyword, hit.vector))
-            score = side.score
-        results.append(
-            SearchResult(
-                rank=len(results) + 1,
-                chunk_key=row.chunk_key,
-                source_id=row.source_id,
-                source_name=row.source_name,
-                path=row.path,
-                lang=row.lang,
-                symbol=row.symbol,
-                kind=row.kind,
-                start_line=row.start_line,
-                end_line=row.end_line,
-                text=row.text,
-                context_header=row.context_header,
-                score=score,
-                explain=Explanation(
-                    keyword=KeywordExplanation(
-                        rank=hit.keyword.rank,
-                        score=hit.keyword.score,
-                        contribution=hit.keyword.contribution if hybrid else None,
-                    )
-                    if hit.keyword
-                    else None,
-                    vector=VectorExplanation(
-                        rank=hit.vector.rank,
-                        similarity=hit.vector.score,
-                        contribution=hit.vector.contribution if hybrid else None,
-                    )
-                    if hit.vector
-                    else None,
-                    fused_score=hit.score if hybrid else None,
-                    matched_terms=[term.text for term in terms],
-                    matched_spans=find_spans(row.text, tokens.get(row.id, ()), terms),
-                ),
+    async def _explain(
+        self, connection: AsyncConnection, query: KeywordQuery, hits: list[tuple[int, FusedHit]]
+    ) -> list[SearchResult]:
+        """Load the chunks of the hits and say why each one is there."""
+        with self.timed("explain"):
+            rows = await connection.execute(
+                select(*_RESULT_COLUMNS, *_matches(query))
+                .join(Source, Source.id == Chunk.source_id)
+                .where(Chunk.id.in_([chunk_id for chunk_id, _ in hits]))
             )
-        )
-    return results
+            chunks = {row.id: row for row in rows}
+            if len(chunks) < len(hits):
+                raise _ChangedError
+            hybrid = self.config.mode is SearchMode.HYBRID
+            return [_result(chunks[chunk_id], hit, query, hybrid) for chunk_id, hit in hits]
 
 
-def _matched_terms(terms: Sequence[Term]) -> ColumnElement[Sequence[int]]:
-    """Select the numbers, from 1, of the terms that occur in the chunk."""
-    tsqueries = cast([term.tsquery for term in terms], ARRAY(Text))
+def _matches(query: KeywordQuery) -> tuple[ColumnElement[Any], ColumnElement[Any]]:
+    """Select the numbers, from 1, of the terms in the chunk, and the words that they match."""
+    tsqueries = cast([term.tsquery for term in query.terms], ARRAY(Text))
     term = (
         func.unnest(tsqueries)
         .table_valued("tsquery", with_ordinality="number", name="term")
         .render_derived()
     )
-    return func.array(
+    numbers = func.array(
         select(term.c.number)
         .where(Chunk.tsv.bool_op("@@")(cast(term.c.tsquery, TSQUERY)))
         .order_by(term.c.number)
         .correlate(Chunk)
         .scalar_subquery(),
         type_=ARRAY(Integer),
+    )
+    lexemes = list(dict.fromkeys(lexeme for term in query.terms for _, lexeme in term.lexemes))
+    word = words_statement(Chunk.text, lexemes).correlate(Chunk).subquery("match")
+    words = select(func.json_agg(func.json_build_array(*word.c), type_=JSON)).scalar_subquery()
+    # Reading the words is the expensive part, and pointless for a chunk without any term.
+    matches = Chunk.tsv.bool_op("@@")(cast(query.rank, TSQUERY))
+    return numbers.label("matched"), case((matches, words)).label("words")
+
+
+def _result(row: Any, hit: FusedHit, query: KeywordQuery, hybrid: bool) -> SearchResult:
+    terms = [query.terms[number - 1] for number in row.matched]
+    keyword, vector = hit.keyword, hit.vector
+    score = hit.score
+    if not hybrid:
+        (side,) = filter(None, (keyword, vector))
+        score = side.score
+    return SearchResult(
+        rank=hit.rank,
+        chunk_key=row.chunk_key,
+        source_id=row.source_id,
+        source_name=row.source_name,
+        path=row.path,
+        lang=row.lang,
+        symbol=row.symbol,
+        kind=row.kind,
+        start_line=row.start_line,
+        end_line=row.end_line,
+        text=row.text,
+        context_header=row.context_header,
+        score=score,
+        explain=Explanation(
+            keyword=KeywordExplanation(
+                rank=keyword.rank,
+                score=keyword.score,
+                contribution=keyword.contribution if hybrid else None,
+            )
+            if keyword
+            else None,
+            vector=VectorExplanation(
+                rank=vector.rank,
+                similarity=vector.score,
+                contribution=vector.contribution if hybrid else None,
+            )
+            if vector
+            else None,
+            fused_score=hit.score if hybrid else None,
+            matched_terms=[term.text for term in terms],
+            matched_spans=find_spans(row.text, row.words or [], terms),
+        ),
     )
