@@ -75,15 +75,20 @@ services:
       start_interval: 1s
 
   roles:
-    # Creates the passwords and the roles, through the socket of the database and without a network.
+    # Creates the access token, the passwords and the roles, through the socket of the database and
+    # without a network. `docker compose run --rm -T roles access-token` prints the token.
     <<: *confined
     image: rankwise-db
     pull_policy: never
     command: ["prepare-roles"]
     user: postgres
     network_mode: none
+    environment: &access-token
+      # Empty, and then the stack makes one, unless it is set in the environment or in deploy/.env.
+      RANKWISE_ACCESS_TOKEN: ${RANKWISE_ACCESS_TOKEN:-}
     volumes:
       - db-socket:/var/run/postgresql
+      - access-token:/run/rankwise/access
       - owner-password:/run/rankwise/owner
       - api-password:/run/rankwise/api
       - worker-password:/run/rankwise/worker
@@ -169,9 +174,12 @@ services:
     environment:
       RANKWISE_DATABASE_URL: postgresql+psycopg://rankwise_api@db:5432/rankwise
       RANKWISE_DATABASE_PASSWORD_FILE: /run/rankwise/api/password
-      <<: *telemetry
+      # The variable is here as well, so that the API starts again with another token.
+      <<: [*telemetry, *access-token]
+      RANKWISE_ACCESS_TOKEN_FILE: /run/rankwise/access/token
     volumes:
       - api-password:/run/rankwise/api:ro
+      - access-token:/run/rankwise/access:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -318,5 +326,6 @@ volumes:
   owner-password:
   api-password:
   worker-password:
+  access-token:
   prometheus-data:
   tempo-data:

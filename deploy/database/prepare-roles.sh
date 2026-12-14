@@ -1,19 +1,40 @@
 #!/bin/sh
-# Creates the passwords and the roles of the services. Runs before every start and changes nothing
-# the second time.
+# Creates the access token, and the passwords and roles of the services in the database. Runs before
+# every start and changes nothing the second time.
 #
 # It is the only one that works as the superuser. PostgreSQL lets it in through the Unix socket, which
 # no other container has, so the superuser needs no password and cannot log in over the network.
 set -eu
+export LC_ALL=C
+
+# Writes standard input to a file that its group may read.
+store() {
+    cat >"$1.new"
+    chmod 0440 "$1.new"
+    mv "$1.new" "$1"
+}
 
 for role in owner api worker; do
     file="/run/rankwise/$role/password"
-    if [ ! -s "$file" ]; then
-        od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$file.new"
-        chmod 0440 "$file.new"
-        mv "$file.new" "$file"
-    fi
+    [ -s "$file" ] || new-secret | store "$file"
 done
+
+# A token that somebody chose replaces the one that is there. Without one, that stays.
+token_file=/run/rankwise/access/token
+if [ -n "${RANKWISE_ACCESS_TOKEN:-}" ]; then
+    case "$RANKWISE_ACCESS_TOKEN" in
+        *[!!-~]*) usable=no ;;
+        *) usable=yes ;;
+    esac
+    if [ "$usable" = no ] || [ "${#RANKWISE_ACCESS_TOKEN}" -lt 24 ]; then
+        echo "RANKWISE_ACCESS_TOKEN needs at least 24 printable ASCII characters without spaces" >&2
+        exit 1
+    fi
+    printf '%s' "$RANKWISE_ACCESS_TOKEN" | store "$token_file"
+elif [ ! -s "$token_file" ]; then
+    new-secret | store "$token_file"
+fi
+unset RANKWISE_ACCESS_TOKEN
 
 OWNER_PASSWORD="$(cat /run/rankwise/owner/password)"
 API_PASSWORD="$(cat /run/rankwise/api/password)"
@@ -63,4 +84,4 @@ WHERE relation.relnamespace = 'public'::regnamespace
 ALTER ROLE rankwise PASSWORD NULL;
 SQL
 
-echo "roles are ready"
+echo "roles are ready. To print the access token, run: docker compose -f deploy/docker-compose.yml run --rm -T roles access-token"
