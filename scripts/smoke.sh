@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Checks a running Compose stack from the outside. What it prints may end up in a public log, so a
-# failure names what is wrong and shows no text of a source, a search or an error message. Needs bash and curl, and Docker Compose for the
-# logs. COMPOSE_PROJECT_NAME names the stack if it does not run under its usual name.
+# failure names what is wrong and shows no text of a source, a search or an error message. Needs bash
+# and curl, and Docker Compose for the logs and the access token. RANKWISE_ACCESS_TOKEN can give the
+# token instead. COMPOSE_FILE and COMPOSE_PROJECT_NAME name the stack if it is not the usual one.
 set -euo pipefail
+
+export COMPOSE_FILE="${COMPOSE_FILE:-$(dirname "${BASH_SOURCE[0]}")/../deploy/docker-compose.yml}"
 
 web_url="${WEB_URL:-http://127.0.0.1:5480}"
 api_url="${API_URL:-http://127.0.0.1:8480}"
@@ -40,6 +43,20 @@ check_health() {
 
 fetch() { curl --silent --show-error --fail --max-time 10 "$1"; }
 
+token="${RANKWISE_ACCESS_TOKEN:-}"
+[[ -n "$token" ]] || token="$(docker compose run --rm -T roles access-token 2>/dev/null)" ||
+  fail "there is no access token, set RANKWISE_ACCESS_TOKEN"
+# For a string in JSON or in a configuration of curl.
+quoted_token="${token//\\/\\\\}"
+quoted_token="\"${quoted_token//\"/\\\"}\""
+
+# Calls curl with the access token. It comes on standard input, because every user of the machine can
+# read the arguments of a command.
+with_token() { curl --silent --max-time 10 --config - "$@" <<<"oauth2-bearer = $quoted_token"; }
+
+# Like fetch, for the API.
+ask() { with_token --show-error --fail "$1"; }
+
 # Prints one field of a flat JSON object: the number, or the text without its quotes.
 json_field() { grep -oE "\"$1\":(\"[^\"]*\"|-?[0-9]+(\.[0-9]+)?(e-?[0-9]+)?)" <<<"$2" | head -n 1 | cut -d: -f2- | tr -d '"' || true; }
 
@@ -48,14 +65,14 @@ describe_run() { grep -oE '"(status|stage|processed|total|done)":("[a-z]+"|null|
 
 check_demo_corpus() {
   local sources demo id body status count kind deadline=$((SECONDS + ingest_wait_seconds))
-  sources="$(fetch "$api_url/api/sources")" || fail "sources: request failed"
+  sources="$(ask "$api_url/api/sources")" || fail "sources: request failed"
   # One source per line, then the one of the demo.
   demo="$(grep '"name":"resilience"' <<<"${sources//'},{'/$'}\n{'}")" ||
     fail "the demo corpus is not among the $(grep -o '"chunk_count"' <<<"$sources" | wc -l) sources"
   id="$(json_field id "$demo")"
 
   while true; do
-    body="$(fetch "$api_url/api/sources/$id/status")" || fail "source status: request failed"
+    body="$(ask "$api_url/api/sources/$id/status")" || fail "source status: request failed"
     status="$(json_field status "$body")"
     [[ "$status" != ready ]] || break
     [[ "$status" != failed ]] || fail "the demo corpus could not be ingested, GET /api/sources/$id says why"
@@ -67,7 +84,7 @@ check_demo_corpus() {
     count="$(json_field "${kind%:*}" "$body" || true)"
     ((${count:-0} >= ${kind#*:})) || fail "expected at least ${kind#*:} ${kind%:*} chunks, found ${count:-0}"
   done
-  count="$(json_field chunk_count "$(fetch "$api_url/api/sources/$id")")"
+  count="$(json_field chunk_count "$(ask "$api_url/api/sources/$id")")"
   [[ "$count" == "$(json_field total "$body")" ]] || fail "chunk_count is $count, but: $(describe_run "$body")"
   pass "demo corpus is ingested: $count chunks, ${body##*\"chunks_by_kind\":}"
 }
@@ -92,7 +109,7 @@ check_telemetry() {
   local stage trace_id trace before count missing deadline=$((SECONDS + wait_seconds))
   before="$(count_searches)"
   trace_id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-  curl --silent --show-error --fail --max-time 10 --output /dev/null \
+  with_token --show-error --fail --output /dev/null \
     --header "traceparent: 00-$trace_id-00f067aa0ba902b7-01" \
     "$web_url/api/search?q=retry+$word&mode=hybrid" || fail "search: request failed"
 
@@ -108,13 +125,14 @@ check_telemetry() {
     sleep 1
   done
   [[ "$trace" != *"$word"* ]] || fail "the trace of a search contains its query"
+  [[ "$trace" != *"$token"* ]] || fail "the trace of a search contains the access token"
   pass "a search is traced with all of its stages: $trace_id"
 
   # After a restart of the API, the count before can be that of the old process, and the new one can
   # reach the same number. One more search per round tells them apart.
   until count="$(count_searches)" && ((count > 0 && count != before)); do
     ((SECONDS < deadline)) || fail "the search was not counted in Prometheus"
-    curl --silent --max-time 10 --output /dev/null "$web_url/api/search?q=retry+$word&mode=hybrid" || true
+    with_token --output /dev/null "$web_url/api/search?q=retry+$word&mode=hybrid" || true
     sleep 1
   done
   pass "the stages of a search are measured in Prometheus"
@@ -134,7 +152,7 @@ check_telemetry() {
 
 check_search() {
   local mode="$1" body first
-  body="$(fetch "$web_url/api/search?q=retry+with+exponential+backoff&mode=$mode&k=3")" ||
+  body="$(ask "$web_url/api/search?q=retry+with+exponential+backoff&mode=$mode&k=3")" ||
     fail "$mode search: request failed"
   first="$(json_field chunk_key "$body")"
   [[ -n "$first" ]] || fail "$mode search has no result"
@@ -176,13 +194,13 @@ expected_variants=(
 # experiment with an older version of the set stays in the list and must not stand in for it.
 find_seeded_experiment() {
   local sets set_id list id found=""
-  sets="$(fetch "$api_url/api/eval-sets")" || fail "evaluation sets: request failed"
+  sets="$(ask "$api_url/api/eval-sets")" || fail "evaluation sets: request failed"
   set_id="$(sed -nE 's/.*\{"id":"([^"]+)","name":"resilience".*/\1/p' <<<"$sets")"
   [[ -n "$set_id" ]] || fail "the golden set is not loaded"
-  list="$(fetch "$api_url/api/experiments")" || fail "experiments: request failed"
+  list="$(ask "$api_url/api/experiments")" || fail "experiments: request failed"
   # The newest is first.
   while IFS= read -r id; do
-    [[ -z "$id" || "$(fetch "$api_url/api/experiments/$id")" != *"\"eval_set\":{\"id\":\"$set_id\""* ]] ||
+    [[ -z "$id" || "$(ask "$api_url/api/experiments/$id")" != *"\"eval_set\":{\"id\":\"$set_id\""* ]] ||
       found="$id"
   done < <(grep -oE '\{"id":"[^"]+","name":"Keyword, vector and hybrid"' <<<"$list" | cut -d'"' -f4)
   [[ -n "$found" ]] || fail "no default experiment for the current golden set"
@@ -195,7 +213,7 @@ check_experiment() {
   id="$(find_seeded_experiment)" || exit 1
 
   while true; do
-    body="$(fetch "$web_url/api/experiments/$id")" || fail "experiment: request failed"
+    body="$(ask "$web_url/api/experiments/$id")" || fail "experiment: request failed"
     status="$(grep -oE '"status":"[a-z]+"' <<<"$body" | head -n 1 | cut -d'"' -f4)"
     [[ "$status" != 'done' ]] || break
     [[ "$status" != failed ]] || fail "the experiment failed, GET /api/experiments/$id says why"
@@ -220,18 +238,53 @@ check_experiment() {
   pass "the default experiment is done: $(json_field query_count "$body") queries, $count variants"
 }
 
-# check_telemetry has searched for the word through the proxy.
+# check_telemetry has searched for the word through the proxy, and check_sign_in has used the session.
 check_logs() {
-  local service logs compose_file
-  compose_file="$(dirname "${BASH_SOURCE[0]}")/../deploy/docker-compose.yml"
-  for service in web api worker; do
-    logs="$(docker compose --file "$compose_file" logs --no-color --no-log-prefix "$service" 2>&1)" ||
+  local service logs
+  for service in web api worker roles gateway-app gateway-ops; do
+    logs="$(docker compose logs --no-color --no-log-prefix "$service" 2>&1)" ||
       fail "the log of $service cannot be read"
-    [[ -n "$logs" ]] || fail "the log of $service is empty, is COMPOSE_PROJECT_NAME right?"
+    [[ "$logs" != *"$token"* ]] || fail "the log of $service contains the access token"
+    [[ "$logs" != *"$session"* ]] || fail "the log of $service contains a session"
     [[ "$logs" != *"$word"* ]] || fail "the log of $service contains the words of a search"
-    [[ "$service" == worker || "$logs" == *"/api/search"* ]] || fail "$service does not log searches"
+    case "$service" in
+      gateway-*) continue ;;
+      web | api) [[ "$logs" == *"/api/search"* ]] || fail "$service does not log searches" ;;
+    esac
+    [[ -n "$logs" ]] || fail "the log of $service is empty, is COMPOSE_PROJECT_NAME right?"
   done
-  pass "searches are logged without their words"
+  pass "searches are logged without their words, and no log has the token or a session"
+}
+
+status_of() { curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' "$@"; }
+
+# Through the web server, as a browser does it.
+check_sign_in() {
+  local url answer attribute cookie
+  for url in "$api_url" "$web_url"; do
+    answer="$(curl --silent --max-time 10 --write-out ' %{http_code}' "$url/api/sources")"
+    [[ "$answer" == '{"error":{"code":"unauthenticated"'*' 401' ]] ||
+      fail "a request without credentials is not refused: ${answer##* }"
+  done
+  [[ "$(status_of --header 'Content-Type: application/json' --data '{"token":"wrong"}' "$web_url/api/session")" == 401 ]] ||
+    fail "a wrong token is not refused"
+
+  answer="$(curl --silent --show-error --fail --max-time 10 --dump-header - --output /dev/null \
+    --header 'Content-Type: application/json' --data @- "$web_url/api/session" <<<"{\"token\":$quoted_token}")" ||
+    fail "signing in failed"
+  session="$(sed -nE 's/^set-cookie: rankwise_session=([^;]+);.*/\1/Ip' <<<"$answer")"
+  ((${#session} >= 32)) || fail "signing in sets no session"
+  for attribute in httponly samesite=strict path=/api; do
+    grep -qiE "^set-cookie: .*; $attribute" <<<"$answer" || fail "the cookie of the session lacks $attribute"
+  done
+
+  cookie="header = \"Cookie: rankwise_session=$session\""
+  [[ "$(status_of --config - "$web_url/api/sources" <<<"$cookie")" == 200 ]] || fail "the session does not work"
+  [[ "$(status_of --config - --request DELETE "$web_url/api/session" <<<"$cookie")" == 204 ]] ||
+    fail "signing out failed"
+  [[ "$(status_of --config - "$web_url/api/sources" <<<"$cookie")" == 401 ]] ||
+    fail "the session still works after signing out"
+  pass "the API needs the access token or a session, and signing in and out works"
 }
 
 wait_for "$api_url/api/health"
@@ -249,7 +302,9 @@ curl --silent --show-error --fail --max-time 10 --output /dev/null "$web_url$scr
   fail "script $script is not served"
 pass "web script is served: $script"
 
-missing="$(curl --silent --max-time 10 --write-out ' %{http_code}' "$web_url/api/does-not-exist")"
+check_sign_in
+
+missing="$(with_token --write-out ' %{http_code}' "$web_url/api/does-not-exist")"
 [[ "$missing" == '{"error":{"code":"not_found"'*' 404' ]] || fail "unexpected answer to an unknown route: ${missing##* }"
 pass "unknown API route answers with the error format"
 
