@@ -124,7 +124,7 @@ Neither method is presented as the better one. That depends on the corpus and th
 
 ## Filters
 
-- Only sources with the status `ready` are searched.
+- Everything that is stored is searched, also while a source is being updated or after its update failed.
 - `source` restricts both sides to one source. An unknown id gives an empty list, not an error.
 - Phrases and exclusions act as filters on both sides, as described above.
 

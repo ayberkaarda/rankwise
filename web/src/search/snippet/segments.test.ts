@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { CORPUS, unmark } from '../../test/corpus';
-import { tokenize } from './grammars';
+import { tokenize } from './tokenize';
 import { proseBlocks } from './prose';
 import { excerptRange, lineRanges, normaliseSpans, segment, type Token } from './segments';
 
@@ -89,7 +89,7 @@ describe('tokenize', () => {
     ['typescript', 'export const a = "x"; /* c */', ['keyword:export', 'comment:/* c */']],
     ['go', 'func f() string { return `x` }', ['keyword:func', 'string:`x`']],
     ['java', '  private final int a = 1; // c', ['keyword:private', 'comment:// c']],
-    ['markdown', '## Waiting\n\nUse `delay`.', ['heading:## Waiting', 'syntax:`', 'code:delay']],
+    ['markdown', '## Waiting\n\nUse `delay`.', ['syntax:`', 'code:delay']],
   ])('%s fragment', (lang, text, expected) => {
     expect(kinds(lang, text)).toEqual(expect.arrayContaining(expected));
   });
@@ -203,4 +203,57 @@ test('prose blocks keep lists, tables and code apart and let paragraphs flow', (
     'preformatted 10-12',
     'paragraph 13-14',
   ]);
+});
+
+describe('inline Markdown', () => {
+  const read = (text: string) =>
+    tokenize(text, 'markdown').map(({ start, end, kind }) => `${kind}:${text.slice(start, end)}`);
+
+  test.each<[string, string, string[]]>([
+    ['strong', 'a **b c** d', ['syntax:**', 'strong:b c', 'syntax:**']],
+    [
+      'emphasis',
+      '*a* and _b_',
+      ['syntax:*', 'emphasis:a', 'syntax:*', 'syntax:_', 'emphasis:b', 'syntax:_'],
+    ],
+    ['an underscore in a name', 'retry_on_error and max_delay', []],
+    ['a star that multiplies', '2 * 3 * 4', []],
+    ['code with a backtick in it', '``a ` b``', ['syntax:``', 'code:a ` b', 'syntax:``']],
+    ['stars in code', '`**a**`', ['syntax:`', 'code:**a**', 'syntax:`']],
+    ['a link target', '[text](http://a_b_c/) more', ['syntax:http://a_b_c/']],
+    ['a bullet', '- one', ['syntax:-']],
+    ['marks that never close', '**a `b', []],
+    ['a fenced block', '```\n**a**\n```', []],
+    ['a phrase over two lines', '**a\nb**', ['syntax:**', 'strong:a\nb', 'syntax:**']],
+  ])('%s', (_name, text, expected) => {
+    expect(read(text)).toEqual(expected);
+  });
+});
+
+describe('code that is easy to misread', () => {
+  const read = (lang: string, text: string) =>
+    tokenize(text, lang).map(({ start, end, kind }) => `${kind}:${text.slice(start, end)}`);
+
+  test.each<[string, string, string, string[]]>([
+    ['a slash that divides', 'typescript', 'a / b / c', []],
+    ['a slash in a class', 'typescript', 'x = /[/"]/g', ['string:/[/"]/']],
+    ['a word after a dot', 'typescript', 'a.default.in', []],
+    ['a name that is also a keyword', 'typescript', 'const type = from;', ['keyword:const']],
+    ['a type alias', 'typescript', 'type A = 1', ['keyword:type']],
+    [
+      'templates within templates',
+      'typescript',
+      '`a${`b${c}`}d` in e',
+      ['string:`a', 'string:`b', 'string:`', 'string:d`', 'keyword:in'],
+    ],
+    ['an object in a template', 'typescript', '`${{ a: 1 }}x`', ['string:`', 'string:x`']],
+    ['an apostrophe in markup', 'typescript', "<p>don't</p>; return", ['keyword:return']],
+    ['a comment sign in a string', 'python', "'# no' # yes", ["string:'# no'", 'comment:# yes']],
+    ['a docstring without an end', 'python', '"""def a', ['string:"""def a']],
+    ['an escaped quote', 'java', '"a\\"b" new', ['string:"a\\"b"', 'keyword:new']],
+    ['a raw string', 'go', '`a\\` return', ['string:`a\\`', 'keyword:return']],
+    ['a name from an object', 'constructor', 'return', []],
+  ])('%s', (_name, lang, text, expected) => {
+    expect(read(lang, text)).toEqual(expected);
+  });
 });

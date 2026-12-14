@@ -223,6 +223,21 @@ test('opens by itself when the first source is ready', async () => {
   }
 });
 
+test.each(['queued', 'running', 'failed'] as const)(
+  'a source with chunks can be searched while its update is %s',
+  async (status) => {
+    const { api } = stubFetch();
+    api.sources = api.sources
+      .filter(({ name }) => name === 'courier')
+      .map((source) => ({ ...source, status }));
+    open(SEARCHED);
+    expect(await screen.findByRole('heading', { name: '10 results' })).toBeVisible();
+    expect(
+      await screen.findByRole('option', { name: 'courier', hidden: true }),
+    ).toBeInTheDocument();
+  },
+);
+
 test('the same file in two sources makes two results that do not share anything', async () => {
   const other = '0b6f3c52-5f0e-4d53-9a39-8d4f6ad0c0ff';
   stubFetch((url) => {

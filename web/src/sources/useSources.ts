@@ -17,7 +17,7 @@ export interface News {
 export interface SourcesState {
   /** Null until the first answer. */
   sources: readonly Source[] | null;
-  /** What only the status call knows: stage, progress, error and chunks by kind. */
+  /** What only the status call knows: stage, progress and chunks by kind. */
   details: Details;
   /** The list could not be loaded. Cleared by the next successful load. */
   error: ApiError | null;
@@ -75,13 +75,10 @@ export function useSources(): SourcesState {
       setSources(next);
       setError(null);
       if (done.length > 0) setNews(({ id }) => ({ id: id + 1, text: done.join(' ') }));
-      // The list says that a source failed but not why.
-      const failed = next.filter(({ status }) => status === 'failed');
-      await Promise.allSettled(failed.map(({ id }) => loadDetails(id)));
     } catch (reason) {
       if (!signal.aborted) setError(toApiError(reason));
     }
-  }, [loadDetails]);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();

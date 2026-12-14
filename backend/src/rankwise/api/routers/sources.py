@@ -1,18 +1,17 @@
 import re
 import unicodedata
 import uuid
-from collections.abc import AsyncIterator
 from datetime import datetime
 from http import HTTPStatus
-from typing import Annotated, Literal
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
-from starlette.types import Message
 
+from rankwise.api.requests import Session, limited, too_large
 from rankwise.config import Settings
 from rankwise.db.models import Chunk, IngestStage, Source, SourceKind, SourceStatus
 from rankwise.ingest.errors import UnusableFileError
@@ -56,6 +55,8 @@ class SourceView(BaseModel):
     commit_sha: str | None
     ingested_at: datetime | None
     status: SourceStatus
+    # Why the latest ingestion failed, or what a source that is ready is missing.
+    error: str | None
     chunk_count: int
     languages: dict[str, int]
 
@@ -73,13 +74,6 @@ class SourceProgress(BaseModel):
     error: str | None
     chunks_by_kind: dict[str, int]
 
-
-async def _get_session(request: Request) -> AsyncIterator[AsyncSession]:
-    async with request.app.state.session_factory() as session:
-        yield session
-
-
-Session = Annotated[AsyncSession, Depends(_get_session)]
 
 _SUBMISSION_BODY = {
     "requestBody": {
@@ -133,7 +127,7 @@ async def create_source(request: Request, session: Session) -> SubmittedSource:
 
 
 async def _submit_repository(request: Request, session: AsyncSession) -> Submission:
-    body = await _limited(request, _MAX_JSON_BYTES).body()
+    body = await limited(request, _MAX_JSON_BYTES).body()
     try:
         submission = RepositorySubmission.model_validate_json(body)
         repository = parse_repository_uri(submission.uri)
@@ -155,15 +149,15 @@ async def _submit_repository(request: Request, session: AsyncSession) -> Submiss
 
 async def _submit_document(request: Request, session: AsyncSession) -> Submission:
     max_bytes: int = request.app.state.settings.max_upload_bytes
-    limited = _limited(request, max_bytes + _MULTIPART_ALLOWANCE_BYTES)
-    async with limited.form(max_files=1, max_fields=1) as form:
+    small_request = limited(request, max_bytes + _MULTIPART_ALLOWANCE_BYTES)
+    async with small_request.form(max_files=1, max_fields=1) as form:
         upload = form.get("file")
         if not isinstance(upload, UploadFile):
             raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY, "file: a file is required")
         name = _clean_file_name(upload.filename or "")
         content = await upload.read()
     if len(content) > max_bytes:
-        raise _too_large(max_bytes)
+        raise too_large(max_bytes)
     _check_content(name, content)
     return await submit_document(
         session, name=name, content=content, limits=_admission_limits(request)
@@ -173,27 +167,6 @@ async def _submit_document(request: Request, session: AsyncSession) -> Submissio
 def _admission_limits(request: Request) -> AdmissionLimits:
     settings: Settings = request.app.state.settings
     return AdmissionLimits(settings.max_unfinished_jobs, settings.max_stored_upload_bytes)
-
-
-def _limited(request: Request, max_bytes: int) -> Request:
-    """Return the request with a body that fails as soon as it is longer than allowed."""
-    received = 0
-
-    async def receive() -> Message:
-        nonlocal received
-        message = await request.receive()
-        received += len(message.get("body", b""))
-        if received > max_bytes:
-            raise _too_large(max_bytes)
-        return message
-
-    return Request(request.scope, receive)
-
-
-def _too_large(max_bytes: int) -> HTTPException:
-    return HTTPException(
-        HTTPStatus.REQUEST_ENTITY_TOO_LARGE, f"The request is larger than {max_bytes} bytes"
-    )
 
 
 def _clean_file_name(raw: str) -> str:
@@ -300,6 +273,7 @@ def _view(source: Source, counts: _LanguageCounts) -> SourceView:
         commit_sha=source.commit_sha,
         ingested_at=source.ingested_at,
         status=source.status,
+        error=source.error,
         chunk_count=sum(counts.values()),
         languages={lang: count for lang, count in counts.items() if lang is not None},
     )

@@ -15,6 +15,7 @@ dependencies = [
     "pydantic-settings>=2.16",
     "pypdf>=7.3.1",
     "python-multipart>=0.0.34",
+    "pyyaml>=6.0.4",
     "sqlalchemy[asyncio]>=2.1",
     "tokenizers>=0.23",
     "tree-sitter>=0.27.0",
@@ -35,7 +36,6 @@ dev = [
     "mypy>=2.4",
     "pytest>=9.2",
     "pytest-asyncio>=1.5",
-    "pyyaml>=6.0.4",
     "ruff>=0.17",
     "types-pyyaml>=6.0.12.20261206",
 ]

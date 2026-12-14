@@ -1,5 +1,7 @@
+import type { NewExperiment } from '../api/client';
 import type { SearchResponse, SearchResult, Source, SourceProgress } from '../api/schemas';
 import { CORPUS, unmark } from './corpus';
+import { queued, sampleExperiments, SOURCE as COURIER, summarise } from './experiments';
 
 /**
  * Answers API calls from memory, with the fusion formulas of the real backend, so the numbers on a page
@@ -10,7 +12,6 @@ export interface MockReply {
   body: unknown;
 }
 
-const COURIER = '0b6f3c52-5f0e-4d53-9a39-8d4f6ad0c001';
 const FIELD_GUIDE = '0b6f3c52-5f0e-4d53-9a39-8d4f6ad0c002';
 const GATEHOUSE = '0b6f3c52-5f0e-4d53-9a39-8d4f6ad0c003';
 const LEDGERLINE = '0b6f3c52-5f0e-4d53-9a39-8d4f6ad0c004';
@@ -122,6 +123,7 @@ function repository(id: string, name: string, rest: Partial<Source>): Source {
     commit_sha: null,
     ingested_at: null,
     status: 'queued',
+    error: null,
     chunk_count: 0,
     languages: {},
     ...rest,
@@ -132,6 +134,7 @@ const KINDS = { function: 412, method: 388, class: 96, section: 141, paragraph: 
 
 export class MockApi {
   sources: Source[];
+  experiments = sampleExperiments();
   private readonly progress = new Map<string, Partial<SourceProgress>>();
 
   constructor(now = new Date()) {
@@ -157,7 +160,10 @@ export class MockApi {
         uri: 'http-field-guide.pdf',
       },
       repository(LEDGERLINE, 'ledgerline', {}),
-      repository(OLD_WIKI, 'old-wiki', { status: 'failed' }),
+      repository(OLD_WIKI, 'old-wiki', {
+        status: 'failed',
+        error: 'Could not clone: repository not found.',
+      }),
     ];
     this.progress.set(GATEHOUSE, {
       stage: 'embed',
@@ -167,7 +173,6 @@ export class MockApi {
     });
     this.progress.set(COURIER, { chunks_by_kind: { ...KINDS, function: 636 } });
     this.progress.set(FIELD_GUIDE, { chunks_by_kind: { section: 41, paragraph: 277 } });
-    this.progress.set(OLD_WIKI, { error: 'Could not clone: repository not found.' });
   }
 
   /** Let the worker finish a source. */
@@ -176,6 +181,14 @@ export class MockApi {
       source.name === name
         ? { ...source, status: 'ready', chunk_count: 1060, languages: { go: 1060 } }
         : source,
+    );
+  }
+
+  /** Let a source be ready although the worker could not read all of its files. */
+  finishPartly(name: string, error: string) {
+    this.finish(name);
+    this.sources = this.sources.map((source) =>
+      source.name === name ? { ...source, error } : source,
     );
   }
 
@@ -200,20 +213,35 @@ export class MockApi {
         stage: null,
         processed: 0,
         total: 0,
-        error: null,
+        error: source.error,
         chunks_by_kind: {},
         ...this.progress.get(source.id),
       });
     }
+    if (path === '/experiments' && method === 'GET') {
+      return ok({ items: this.experiments.map(summarise) });
+    }
+    if (path === '/experiments' && method === 'POST') {
+      const id = `7d1f4a60-0000-4000-9000-${String(this.experiments.length).padStart(12, '0')}`;
+      const experiment = queued(id, JSON.parse(body ?? '') as NewExperiment);
+      this.experiments = [experiment, ...this.experiments];
+      return { status: 202, body: { id, status: 'queued' } };
+    }
+    const wanted = /^\/experiments\/([^/]+)$/.exec(path)?.[1];
+    const experiment = this.experiments.find((candidate) => candidate.id === wanted);
+    if (experiment) return ok(experiment);
     if (path === '/eval-sets') {
       return ok({
-        items: [
-          { id: 'set-1', name: 'courier', description: '', query_count: EVAL_QUERIES.length },
-        ],
+        items: [{ id: 'set-1', name: 'courier golden set', description: '', query_count: 48 }],
       });
     }
     if (path === '/eval-sets/set-1') {
-      return ok({ id: 'set-1', name: 'courier', description: '', queries: EVAL_QUERIES });
+      return ok({
+        id: 'set-1',
+        name: 'courier golden set',
+        description: '',
+        queries: EVAL_QUERIES,
+      });
     }
     return { status: 404, body: { error: { code: 'not_found', message: 'Not Found' } } };
   }
@@ -227,7 +255,7 @@ export class MockApi {
     }
     const existing = this.sources.find((source) => source.uri === uri);
     const id = existing?.id ?? `0b6f3c52-5f0e-4d53-9a39-${this.sources.length}`.padEnd(36, '0');
-    if (existing) existing.status = 'queued';
+    if (existing) Object.assign(existing, { status: 'queued', error: null });
     else if (uri) {
       const name =
         uri

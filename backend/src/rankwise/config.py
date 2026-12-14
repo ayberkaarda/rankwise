@@ -49,6 +49,10 @@ class Settings(BaseSettings):
     worker_max_attempts: int = Field(default=3, ge=1)
 
     demo_corpus_dir: Path = Path("../demo/corpus")
+    demo_golden_file: Path = Path("../demo/golden/resilience.yaml")
+
+    # Experiments that may wait or run at a time.
+    max_unfinished_experiments: int = Field(default=20, gt=0)
 
     @model_validator(mode="after")
     def _check_overlap(self) -> Self:

@@ -338,7 +338,7 @@ legend.label {
   opacity: 1;
 }
 
-.input[aria-invalid='true'] {
+:is(.input, .select)[aria-invalid='true'] {
   border-color: var(--failed);
 }
 
@@ -462,6 +462,17 @@ legend.label {
 
 .mark-none {
   box-shadow: inset 0 0 0 1.5px var(--line-strong);
+}
+
+.mark-other {
+  background: var(--line-strong);
+}
+
+.mark-tie {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--line-strong);
 }
 
 /* states */

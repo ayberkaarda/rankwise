@@ -9,8 +9,20 @@ export interface ProseBlock {
   indent: number;
 }
 
-/** The marks and what follows them. After backticks, more backticks mean code within a sentence. */
-const FENCE = /^\s*(`{3,}(?!.*`)|~{3,})(.*)$/;
+const FENCE = /^\s*(`{3,}|~{3,})/;
+
+/**
+ * The marks of a fence line and what follows them. After backticks, another backtick means code within a
+ * sentence. That is checked apart from the expression, which would try every split of a long row of them.
+ */
+function fenceIn(line: string): { marks: string; info: string } | null {
+  const match = FENCE.exec(line);
+  const marks = match?.[1];
+  if (!match || !marks) return null;
+  const info = line.slice(match[0].length);
+  return marks.startsWith('`') && info.includes('`') ? null : { marks, info };
+}
+
 const HEADING = /^ {0,3}#{1,6}(\s|$)/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s/;
 
@@ -41,10 +53,10 @@ export function proseBlocks(
   for (const [index, range] of lines.entries()) {
     const line = text.slice(range.start, range.end);
     const current = open as ProseBlock | null;
-    const [, marker, info = ''] = (markdown && FENCE.exec(line)) || [];
+    const marker = markdown ? fenceIn(line) : null;
 
     if (fence !== null && current) {
-      const closes = marker?.startsWith(fence) && !info.trim();
+      const closes = marker?.marks.startsWith(fence) && !marker.info.trim();
       if (!closes || isMatched(range)) current.to = index + 1;
       if (closes) {
         fence = null;
@@ -53,7 +65,7 @@ export function proseBlocks(
     } else if (marker) {
       // The look of the block says what the fence does, so the line itself is only needed for a match.
       start('preformatted', isMatched(range) ? index : index + 1, index + 1);
-      fence = marker;
+      fence = marker.marks;
     } else if (!line.trim()) {
       open = null;
     } else if (markdown && HEADING.test(line)) {

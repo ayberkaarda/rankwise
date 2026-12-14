@@ -336,7 +336,7 @@ Değerlendirme deneyleri, benchmark'lar ve bir Grafana yığını geliştiriliyo
 - **Adlar tek kelimedir.** `withJitter` anahtar kelime tarafı için tek kelimedir, yani `jitter` onu orada bulmaz. Bir dosya yolu da tek kelimedir; bu yüzden bir klasör adı içindeki dosyaları seçmez ([Query syntax](docs/search.md#query-syntax)).
 - **Uzun parçaların vektörü eksiktir.** Model 512 token okur. Demo derlemindeki 1.425 parçanın 39'u daha uzundur ve vektörleri yalnızca baş kısımlarını kapsar.
 - **Dört programlama dili.** Diğer dillerdeki kod ve sözdizimi hatası olan dosyalar atlanır. Sabitlerin, değişkenlerin ve tip takma adlarının (type alias) kendi parçaları yoktur.
-- **Güncellenen kaynak sonuçlarda görünmez.** Yeniden gönderilen bir kaynak, güncellemesi başarıyla bitene kadar sonuçlardan çıkar. Güncelleme başarısız olursa bir sonraki başarılı güncellemeye kadar dışarıda kalır.
+- **Kaynak güncellenirken sonuçlar eski kalabilir.** Güncelleme başarıyla bitene kadar aramalar önceden indekslenmiş sürümü kullanır. Güncelleme başarısız olursa bu durum bir sonraki başarılı güncellemeye kadar sürer.
 - **Yalnızca herkese açık depolar.** Varsayılan dal okunur; dal seçimi ve bir Git sunucusunda oturum açma yoktur.
 - **Kaynaklar silinemez.** Ne sayfadan ne de API'den bir kaynağı kaldırmak henüz mümkün.
 

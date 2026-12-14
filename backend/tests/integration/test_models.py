@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import nullcontext
 
 import pytest
 from sqlalchemy import func, select
@@ -12,6 +13,7 @@ from rankwise.db.models import (
     EvalQuery,
     EvalSet,
     Experiment,
+    ExperimentComparison,
     ExperimentQueryResult,
     ExperimentResult,
     Metric,
@@ -56,12 +58,16 @@ async def _add_source(session: AsyncSession) -> Source:
 async def _add_experiment(
     session: AsyncSession, set_name: str = "demo"
 ) -> tuple[Experiment, EvalQuery]:
-    eval_set = EvalSet(name=set_name)
+    source = Source(kind=SourceKind.REPO, uri=f"https://example.com/{set_name}", name=set_name)
+    session.add(source)
+    await session.flush()
+    eval_set = EvalSet(name=set_name, source_id=source.id, sha256="0")
     session.add(eval_set)
     await session.flush()
     query = EvalQuery(
         eval_set_id=eval_set.id,
         position=1,
+        key="retry",
         query="retry with backoff",
         category="concept",
         relevant_chunk_keys=["retry.py#retry"],
@@ -84,7 +90,7 @@ def _query_result(
         recall_at_10=0.0,
         mrr_at_10=0.0,
         ndcg_at_10=0.0,
-        latency_ms=1.5,
+        latencies_ms=[1.5],
     )
 
 
@@ -204,4 +210,58 @@ async def test_per_query_result_rejects_a_query_of_another_set(
     session.add(_query_result(experiment, foreign_query, eval_set_id=owner.eval_set_id))
 
     with pytest.raises(IntegrityError, match="fk_experiment_query_result"):
+        await session.flush()
+
+
+@pytest.mark.parametrize("latencies", [[], [1.0, -0.1], [1.0, None]])
+async def test_per_query_result_needs_usable_latencies(
+    session: AsyncSession, latencies: list[float]
+) -> None:
+    experiment, query = await _add_experiment(session)
+    result = _query_result(experiment, query, eval_set_id=query.eval_set_id)
+    result.latencies_ms = latencies
+    session.add(result)
+
+    with pytest.raises(IntegrityError, match="ck_experiment_query_result_latencies"):
+        await session.flush()
+
+
+async def test_only_one_version_of_an_eval_set_is_current(session: AsyncSession) -> None:
+    source = await _add_source(session)
+    old, current, another = (
+        EvalSet(name="demo", source_id=source.id, sha256=str(i), superseded=i == 0)
+        for i in range(3)
+    )
+    session.add_all([old, current])
+    await session.flush()
+    session.add(another)
+
+    with pytest.raises(IntegrityError, match="uq_eval_set_current_name"):
+        await session.flush()
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "valid"),
+    [(-0.1, 0.1, True), (None, None, True), (0.1, -0.1, False), (None, 0.1, False)],
+)
+async def test_a_comparison_has_a_whole_interval_or_none(
+    session: AsyncSession, low: float | None, high: float | None, valid: bool
+) -> None:
+    experiment, _ = await _add_experiment(session)
+    session.add(
+        ExperimentComparison(
+            experiment_id=experiment.id,
+            variant_label="a",
+            baseline_label="b",
+            delta=0.0,
+            ci_low=low,
+            ci_high=high,
+        )
+    )
+
+    with (
+        nullcontext()
+        if valid
+        else pytest.raises(IntegrityError, match="ck_experiment_comparison_interval")
+    ):
         await session.flush()

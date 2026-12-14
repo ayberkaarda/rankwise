@@ -8,7 +8,7 @@ from sqlalchemy import ColumnElement, Float, Select, cast, func, select
 from sqlalchemy.dialects.postgresql import TSQUERY
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from rankwise.db.models import Chunk, Source, SourceStatus
+from rankwise.db.models import Chunk
 from rankwise.embedding import FloatArray
 from rankwise.search.fusion import Candidate
 from rankwise.search.models import SearchConfig
@@ -89,11 +89,9 @@ def vector_statement(
 def _searchable(
     value: ColumnElement[float], config: SearchConfig
 ) -> Select[int, str, uuid.UUID, str, float]:
-    statement = (
-        select(Chunk.id, Chunk.chunk_key, Chunk.source_id, Chunk.chunk_strategy, value)
-        .join(Source, Source.id == Chunk.source_id)
-        .where(Source.status == SourceStatus.READY)
-    )
+    # Whatever is stored is searched. The status of a source is about its latest ingestion, and that
+    # replaces the chunks in one transaction, so they are complete before, during and after it.
+    statement = select(Chunk.id, Chunk.chunk_key, Chunk.source_id, Chunk.chunk_strategy, value)
     if config.source_id is not None:
         statement = statement.where(Chunk.source_id == config.source_id)
     return statement

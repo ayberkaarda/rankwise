@@ -1,5 +1,8 @@
-class IngestError(Exception):
-    """An expected failure. The message is shown to the user, so it must not leak internals."""
+from rankwise.errors import JobError
+
+
+class IngestError(JobError):
+    """An expected failure of an ingestion."""
 
 
 class UnusableFileError(IngestError):

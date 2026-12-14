@@ -1,6 +1,6 @@
 /** What a stretch of text is, as far as the page shows it. Everything else is plain. */
 export type TokenKind =
-  'keyword' | 'comment' | 'string' | 'heading' | 'code' | 'strong' | 'emphasis' | 'syntax';
+  'keyword' | 'comment' | 'string' | 'code' | 'strong' | 'emphasis' | 'syntax';
 
 /** A half-open range of UTF-16 code units, the unit of both JavaScript strings and `matched_spans`. */
 export interface Range {

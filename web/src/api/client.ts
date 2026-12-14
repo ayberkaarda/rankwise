@@ -6,6 +6,11 @@ import {
   evalSetListSchema,
   evalSetSchema,
   type EvalSet,
+  type EvalSetSummary,
+  type Experiment,
+  experimentListSchema,
+  experimentSchema,
+  type ExperimentSummary,
   type FusionMethod,
   type SearchMode,
   type SearchResponse,
@@ -14,6 +19,7 @@ import {
   sourceListSchema,
   type SourceProgress,
   sourceProgressSchema,
+  type VariantConfig,
 } from './schemas';
 
 /** Any failed call: the API's own error, a server that did not answer, or a body of another shape. */
@@ -26,6 +32,13 @@ export class ApiError extends Error {
     this.name = 'ApiError';
     this.code = code;
     this.status = status;
+  }
+
+  /** Asking again cannot help: the request or the answer itself is wrong. */
+  get isFinal(): boolean {
+    if (this.code === 'invalid_response') return true;
+    const { status } = this;
+    return status !== null && status >= 400 && status < 500 && ![408, 425, 429].includes(status);
   }
 }
 
@@ -115,11 +128,47 @@ export async function uploadDocument(file: File): Promise<void> {
   await request(acceptedSchema, '/sources', { method: 'POST', body });
 }
 
+export async function listEvalSets(signal: AbortSignal): Promise<EvalSetSummary[]> {
+  return (await request(evalSetListSchema, '/eval-sets', { signal })).items;
+}
+
 /** The first query set, or null when none is loaded. */
 export async function getFirstEvalSet(signal: AbortSignal): Promise<EvalSet | null> {
-  const [first] = (await request(evalSetListSchema, '/eval-sets', { signal })).items;
+  const [first] = await listEvalSets(signal);
   if (!first) return null;
   return request(evalSetSchema, `/eval-sets/${encodeURIComponent(first.id)}`, { signal });
+}
+
+export async function listExperiments(signal: AbortSignal): Promise<ExperimentSummary[]> {
+  return (await request(experimentListSchema, '/experiments', { signal })).items;
+}
+
+export function getExperiment(id: string, signal: AbortSignal): Promise<Experiment> {
+  return request(experimentSchema, `/experiments/${encodeURIComponent(id)}`, { signal });
+}
+
+export interface NewExperiment {
+  name: string;
+  eval_set_id: string;
+  variants: ({ label: string } & VariantConfig)[];
+}
+
+/** Queue an experiment and return its id. */
+export async function startExperiment(experiment: NewExperiment): Promise<string> {
+  const { id } = await request(acceptedSchema, '/experiments', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(experiment),
+  });
+  return id;
+}
+
+/** Why an experiment was not accepted, with what to do about it. */
+export function startProblem(reason: unknown): string {
+  const error = toApiError(reason);
+  return error.status === 429
+    ? 'Too many experiments are waiting. Try again when one of them is done.'
+    : error.message;
 }
 
 /** Why a source was not accepted, with what to do about it. */
