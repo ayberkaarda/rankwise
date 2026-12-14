@@ -5,9 +5,19 @@ that plain terms are alternatives, so that one missing word does not empty a nat
 
 - A chunk must contain every quoted phrase. Next to a phrase, plain terms only improve the rank.
 - Without a quoted phrase, a chunk must contain at least one plain term.
-- A chunk must not contain an excluded term. Exclusions also apply to vector candidates, because a
-  hybrid result that shows an excluded word would contradict the query.
-- `OR` separates alternatives that each follow the rules above.
+- A chunk must not contain an excluded term.
+- `OR` separates alternatives that each follow the rules above. One of them has to hold.
+
+Phrases and exclusions are requirements, so vector candidates must meet them too. Plain terms are
+not: finding chunks without them is the purpose of the vector side. For alternatives this means:
+
+- `"a phrase" OR -word` admits vector candidates with the phrase and those without the word.
+- An alternative of plain terms only admits every vector candidate, and so does a query that
+  contains such an alternative. `yaml OR retry -jitter` can return a chunk about jitter, because
+  whether a chunk is similar enough to `yaml` is not a condition that can be tested.
+- An alternative of exclusions only admits vector candidates as above, but no keyword candidates. It
+  names nothing to rank by and would match nearly every chunk. This is a deliberate difference from
+  `websearch_to_tsquery`.
 
 User input reaches PostgreSQL only as bound text for `phraseto_tsquery`. The queries composed here
 consist of operators and of lexemes that PostgreSQL itself parsed and quoted.
@@ -104,8 +114,8 @@ class KeywordQuery:
 
     match: str | None
     rank: str | None
-    # Satisfied by chunks without excluded terms. Null when nothing is excluded.
-    allowed: str | None
+    # The phrases and exclusions, which vector candidates must satisfy. Null if there are none.
+    required: str | None
     # The distinct terms that a result may contain, in query order.
     terms: tuple[Term, ...]
 
@@ -113,7 +123,9 @@ class KeywordQuery:
 async def parse_query(connection: AsyncConnection, query: str) -> KeywordQuery:
     alternatives = split_query(query)
     texts = list(dict.fromkeys(operand.text for group in alternatives for operand in group))
-    operand = func.unnest(cast(texts, ARRAY(Text))).table_valued("text", name="operand")
+    operand = (
+        func.unnest(cast(texts, ARRAY(Text))).table_valued("text", name="operand").render_derived()
+    )
     rows = await connection.execute(
         select(operand.c.text, cast(func.phraseto_tsquery(ENGLISH, operand.c.text), Text))
     )
@@ -147,7 +159,8 @@ def compose(
     alternatives: Sequence[Sequence[Operand]], terms: dict[str, Term | None]
 ) -> KeywordQuery:
     matches: list[str] = []
-    allowances: list[str | None] = []
+    requirements: list[str] = []
+    unconstrained = False
     wanted: dict[str, Term] = {}
     for group in alternatives:
         # Like PostgreSQL, ignore operands that are only stop words or punctuation.
@@ -155,12 +168,14 @@ def compose(
         if not known:
             continue
         exclusions = [f"!({term.tsquery})" for operand, term in known if operand.excluded]
-        allowances.append(_all(exclusions) if exclusions else None)
         included = [(operand, term) for operand, term in known if not operand.excluded]
-        if not included:
-            # Only exclusions: nearly every chunk would match, and none could be ranked.
-            continue
         phrases = [term.tsquery for operand, term in included if operand.quoted]
+        if phrases or exclusions:
+            requirements.append(_all([*phrases, *exclusions]))
+        else:
+            unconstrained = True
+        if not included:
+            continue
         base = _all(phrases) if phrases else _any(term.tsquery for _, term in included)
         matches.append(_all([base, *exclusions]))
         for _, term in included:
@@ -168,11 +183,7 @@ def compose(
     return KeywordQuery(
         match=_any(matches) if matches else None,
         rank=_any(wanted) if wanted else None,
-        allowed=(
-            _any(allowance for allowance in allowances if allowance)
-            if allowances and all(allowances)
-            else None
-        ),
+        required=_any(requirements) if requirements and not unconstrained else None,
         terms=tuple(wanted.values()),
     )
 

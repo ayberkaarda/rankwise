@@ -1,14 +1,15 @@
 """Compare the query and token handling with what PostgreSQL itself does, on generated input."""
 
+from collections import defaultdict
 from collections.abc import Iterator
 
 import psycopg
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from sqlalchemy import make_url
+from sqlalchemy import Connection, create_engine, literal, make_url
 
-from rankwise.search.highlight import Token, find_spans, index_words
+from rankwise.search.highlight import Word, find_spans, words_statement
 from rankwise.search.query import MAX_QUERY_CHARS, compose, make_term, split_query
 
 # Pieces with a meaning for the websearch syntax or for the text search parser.
@@ -21,6 +22,17 @@ _PIECES = st.sampled_from(
     ]
 )
 _INPUT = st.lists(_PIECES, max_size=14).map(" ".join) | st.lists(_PIECES, max_size=14).map("".join)
+# PostgreSQL indexes words of up to 2047 bytes.
+_LONG_WORDS = st.sampled_from(["x" * 2047, "x" * 2048, "\u00e9" * 1023, "\u00e9" * 1024])
+_LONG_INPUT = _INPUT | st.lists(_PIECES | _LONG_WORDS, max_size=14).map(" ".join)
+
+
+@pytest.fixture(scope="module")
+def sql_connection(server_url: str) -> Iterator[Connection]:
+    engine = create_engine(server_url)
+    with engine.connect() as connection:
+        yield connection
+    engine.dispose()
 
 
 @pytest.fixture(scope="module")
@@ -70,7 +82,7 @@ def test_composed_queries_are_always_valid(connection: psycopg.Connection, query
 
     keyword = compose(alternatives, terms)
 
-    for tsquery in (keyword.match, keyword.rank, keyword.allowed):
+    for tsquery in (keyword.match, keyword.rank, keyword.required):
         if tsquery is not None:
             assert _value(connection, "SELECT %s::tsquery", tsquery)
 
@@ -80,24 +92,35 @@ def test_longest_possible_word_is_accepted(connection: psycopg.Connection, chara
     assert _phrase(connection, character * MAX_QUERY_CHARS)
 
 
-def _tokens(connection: psycopg.Connection, text: str) -> list[Token]:
-    rows = connection.execute("SELECT alias, token, lexemes FROM ts_debug('english', %s)", [text])
-    return [Token(*row) for row in rows]
+def _words(connection: Connection, text: str, lexemes: list[str]) -> list[Word]:
+    return [(*row,) for row in connection.execute(words_statement(literal(text), lexemes))]
 
 
 @settings(max_examples=300, deadline=None)
-@given(text=_INPUT)
-def test_word_positions_are_those_of_the_index(connection: psycopg.Connection, text: str) -> None:
-    tokens = _tokens(connection, text)
-
-    ranges, positions = index_words(tokens)
-
-    words = [token.text for token in tokens if token.lexemes is not None]
-    assert [text[start:end] for start, end in ranges.values()] == words
-    indexed = connection.execute(
-        "SELECT lexeme, positions FROM unnest(to_tsvector('english', %s))", [text]
+@given(text=_LONG_INPUT)
+def test_word_positions_are_those_of_the_index(
+    connection: psycopg.Connection, sql_connection: Connection, text: str
+) -> None:
+    indexed: dict[str, list[int]] = dict(
+        connection.execute(
+            "SELECT lexeme, positions FROM unnest(to_tsvector('english', %s))", [text]
+        ).fetchall()
     )
-    assert positions == dict(indexed.fetchall())
+
+    words = sorted(_words(sql_connection, text, list(indexed)))
+
+    found = defaultdict(list)
+    for position, _, _, lexeme in words:
+        found[lexeme].append(position)
+    assert found == indexed
+    tokens = connection.execute(
+        "SELECT token FROM ts_debug('english', %s) "
+        "WHERE lexemes <> '{}' AND octet_length(token) < 2048",
+        [text],
+    )
+    assert [text[start : start + length] for _, start, length, _ in words] == [
+        token for (token,) in tokens
+    ]
 
 
 @pytest.mark.parametrize(
@@ -127,12 +150,19 @@ def test_word_positions_are_those_of_the_index(connection: psycopg.Connection, t
     ],
 )
 def test_spans(
-    connection: psycopg.Connection, query: str, text: str, highlighted: list[str]
+    connection: psycopg.Connection,
+    sql_connection: Connection,
+    query: str,
+    text: str,
+    highlighted: list[str],
 ) -> None:
     operands = [operand for group in split_query(query) for operand in group]
     terms = [make_term(operand.text, _phrase(connection, operand.text)) for operand in operands]
 
-    spans = find_spans(text, _tokens(connection, text), [term for term in terms if term])
+    known = [term for term in terms if term]
+    lexemes = [lexeme for term in known for _, lexeme in term.lexemes]
+
+    spans = find_spans(text, _words(sql_connection, text, lexemes), known)
 
     utf16 = text.encode("utf-16-le")
     assert [utf16[2 * start : 2 * end].decode("utf-16-le") for start, end in spans] == highlighted
