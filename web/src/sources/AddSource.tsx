@@ -1,6 +1,6 @@
 import { type DragEvent, type SyntheticEvent, useRef, useState } from 'react';
 
-import { addRepository, toApiError, uploadDocument } from '../api/client';
+import { addRepository, submitProblem, uploadDocument } from '../api/client';
 import { Icon } from '../components/Icon';
 
 const EXTENSIONS = ['.md', '.pdf', '.txt'];
@@ -47,7 +47,7 @@ function RepositoryForm({ onAdded }: { onAdded: (name: string) => void }) {
       setUri('');
       onAdded(value);
     } catch (error) {
-      setProblem(toApiError(error).message);
+      setProblem(submitProblem(error));
     } finally {
       setBusy(false);
     }
@@ -108,7 +108,7 @@ function DocumentDrop({ onAdded }: { onAdded: (name: string) => void }) {
         await uploadDocument(file);
         onAdded(file.name);
       } catch (error) {
-        setProblem(`${file.name}: ${toApiError(error).message}`);
+        setProblem(`${file.name}: ${submitProblem(error)}`);
         break;
       }
     }

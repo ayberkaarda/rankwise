@@ -1,6 +1,6 @@
 import '../styles/sources.css';
 
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 
 import { addRepository } from '../api/client';
 import { ErrorPanel } from '../components/ErrorPanel';
@@ -11,9 +11,8 @@ import { SourceTable, TableHead } from './SourceTable';
 import { useSources } from './useSources';
 
 export function SourcesPage() {
-  const { sources, details, error, news, reload, loadDetails } = useSources();
+  const { sources, details, error, news, announce, reload, loadDetails } = useSources();
   const slow = useDelayed(sources === null && error === null);
-  const [added, setAdded] = useState('');
 
   useEffect(() => {
     document.title = 'Sources - Rankwise';
@@ -35,9 +34,10 @@ export function SourcesPage() {
               Add a source
             </a>
           </p>
-          <p className="vh" role="status">
-            {added || news}
-          </p>
+          {/* Every event goes through this one region, and the key makes a repeated text new again. */}
+          <div className="vh" role="status">
+            <p key={news.id}>{news.text}</p>
+          </div>
           {error && (
             <ErrorPanel title="Sources did not load" message={error.message} code={error.code}>
               <button className="btn pri" type="button" onClick={() => void reload()}>
@@ -73,7 +73,7 @@ export function SourcesPage() {
         <aside className="rail" aria-label="Add a source">
           <AddSource
             onAdded={(name) => {
-              setAdded(`${name} was added. Indexing starts soon.`);
+              announce(`${name} was added. Indexing starts soon.`);
               void reload();
             }}
           />

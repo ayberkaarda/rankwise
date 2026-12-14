@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode, useState } from 'react';
 
+import { submitProblem } from '../api/client';
 import type { Source, SourceProgress } from '../api/schemas';
 import { Status } from '../components/Status';
 import { formatCount, formatWhen, languageList } from '../lib/format';
@@ -58,13 +59,13 @@ function SourceRow({ source, progress, onOpen, onRetry }: SourceRowProps) {
   const kindsId = `kinds-${id}`;
   const languages = languageList(source.languages);
 
-  async function run(action: () => Promise<void>, failure: string) {
+  async function run(action: () => Promise<void>) {
     setBusy(true);
     setProblem(null);
     try {
       await action();
-    } catch {
-      setProblem(failure);
+    } catch (error) {
+      setProblem(submitProblem(error));
     } finally {
       setBusy(false);
     }
@@ -89,7 +90,7 @@ function SourceRow({ source, progress, onOpen, onRetry }: SourceRowProps) {
               type="button"
               aria-disabled={busy}
               onClick={() => {
-                if (!busy) void run(() => onRetry(source), 'The source could not be queued again.');
+                if (!busy) void run(() => onRetry(source));
               }}
             >
               Try again
@@ -108,7 +109,7 @@ function SourceRow({ source, progress, onOpen, onRetry }: SourceRowProps) {
               aria-controls={kindsId}
               onClick={() => {
                 setOpen(!open);
-                if (!open) void run(() => onOpen(id), 'The chunk counts did not load.');
+                if (!open) void run(() => onOpen(id));
               }}
             >
               {open ? 'Hide chunks by kind' : 'Show chunks by kind'}

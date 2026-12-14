@@ -1,6 +1,6 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import { App } from '../App';
 import { failure, stubFetch } from '../test/fetch';
@@ -39,7 +39,7 @@ test('moves a source to the table when it is done', async () => {
   api.finish('gatehouse');
   expect(await row('gatehouse')).toHaveTextContent('Ready');
   expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
-  expect(screen.getByText('A source is ready to search.')).toBeInTheDocument();
+  expect(screen.getByText('gatehouse is ready to search.')).toBeInTheDocument();
 });
 
 test('opens the chunk counts of a source on demand', async () => {
@@ -116,4 +116,121 @@ test('a list that does not load can be asked for again', async () => {
   broken = false;
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(await row('courier')).toBeVisible();
+});
+
+test('a list that was asked for earlier never replaces a newer one', async () => {
+  const { api, fetchMock } = stubFetch();
+  open();
+  await row('courier');
+  const old = { items: api.sources };
+  let answerOld!: (response: Response) => void;
+  const reply = fetchMock.getMockImplementation();
+  let held = false;
+  let frozen = false;
+  fetchMock.mockImplementation((input, init) => {
+    if (frozen && input === '/api/sources') return new Promise(() => undefined);
+    if (held || input !== '/api/sources' || init?.method === 'POST') {
+      return reply?.(input, init) ?? Promise.reject(new Error('no mock'));
+    }
+    held = true;
+    return new Promise((resolve) => {
+      answerOld = resolve;
+    });
+  });
+
+  // The poll sees a finished source and asks for the list. That answer is slow.
+  api.finish('gatehouse');
+  await waitFor(
+    () => {
+      expect(held).toBe(true);
+    },
+    { timeout: 3000 },
+  );
+  const input = screen.getByRole('textbox', { name: 'Repository URL' });
+  await userEvent.type(input, 'https://git.example.com/acme/new-one.git{Enter}');
+  expect(await row('new-one')).toBeVisible();
+
+  // No later answer may repair the list before the check.
+  frozen = true;
+  await act(async () => {
+    answerOld(Response.json(old));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(screen.getByRole('row', { name: /^new-one/ })).toBeVisible();
+});
+
+test('a source that is gone leaves the page', async () => {
+  const { api } = stubFetch();
+  open();
+  await row('ledgerline');
+  api.sources = api.sources.filter(({ name }) => name !== 'ledgerline');
+  await waitFor(
+    () => {
+      expect(screen.queryByRole('row', { name: /^ledgerline/ })).not.toBeInTheDocument();
+    },
+    { timeout: 3000 },
+  );
+});
+
+test('asks less and less often while the server fails', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let down = false;
+    const { calls, api } = stubFetch((url) =>
+      down && url.pathname.endsWith('/status') ? failure(500, 'internal_error', 'no') : undefined,
+    );
+    open();
+    await row('courier');
+    const path = `/api/sources/${api.sources[0]?.id ?? ''}/status`;
+    down = true;
+    const before = calls(path).length;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(calls(path).length - before).toBeLessThan(7);
+    down = false;
+    api.finish('gatehouse');
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(await row('gatehouse')).toHaveTextContent('Ready');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('one live region reports each event, the last one first', async () => {
+  const { api } = stubFetch();
+  open();
+  await row('courier');
+  const region = () =>
+    screen.getAllByRole('status').find((element) => element.classList.contains('vh'));
+  const input = screen.getByRole('textbox', { name: 'Repository URL' });
+  await userEvent.type(input, 'https://git.example.com/acme/new-one.git{Enter}');
+  await waitFor(() => {
+    expect(region()).toHaveTextContent('https://git.example.com/acme/new-one.git was added.');
+  });
+  api.finish('gatehouse');
+  await waitFor(
+    () => {
+      expect(region()).toHaveTextContent('gatehouse is ready to search.');
+    },
+    { timeout: 3000 },
+  );
+  api.fail('ledgerline');
+  await waitFor(
+    () => {
+      expect(region()).toHaveTextContent('Indexing ledgerline failed.');
+    },
+    { timeout: 3000 },
+  );
+});
+
+test.each([
+  [429, 'queue_full', /^Too many sources are waiting/],
+  [507, 'upload_store_full', /no room left for uploaded documents/],
+])('%i says what to do', async (status, code, message) => {
+  stubFetch((_url, method) => (method === 'POST' ? failure(status, code, 'x') : undefined));
+  open();
+  await userEvent.type(
+    await screen.findByRole('textbox', { name: 'Repository URL' }),
+    'https://git.example.com/a.git{Enter}',
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(message);
 });
