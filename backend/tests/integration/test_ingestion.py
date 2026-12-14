@@ -13,7 +13,9 @@ from rankwise.config import Settings
 from rankwise.db.models import Chunk, ChunkKind, Source, SourceStatus
 from rankwise.db.session import create_engine, create_session_factory
 from rankwise.embedding import FloatArray
-from rankwise.ingest.git import FetchLimits, GitFetcher
+from rankwise.ingest import pipeline as pipeline_module
+from rankwise.ingest.errors import InterruptedFileError
+from rankwise.ingest.isolation import ChunkedFile, IsolatedChunker
 from rankwise.ingest.pipeline import Pipeline
 from rankwise.ingest.queue import JobQueue, submit_document, submit_repository
 from rankwise.ingest.worker import work
@@ -23,7 +25,6 @@ from tests.support.pdf import make_pdf
 
 SAMPLE = Path(__file__).parents[1] / "fixtures" / "sample_repo"
 URI = "https://example.com/owner/repo"
-LIMITS = FetchLimits(60, 10_000_000, 100, 1_000_000, 100_000)
 
 
 class SwitchableEmbedder(HashEmbedder):
@@ -54,8 +55,9 @@ class Harness:
     repository: GitRepository
 
     def pipeline(self, settings: Settings | None = None) -> Pipeline:
-        fetcher = GitFetcher(LIMITS, self.repository.resolve)
-        return Pipeline(settings or self.settings, self.queue, self.embedder, fetcher)
+        return Pipeline(
+            settings or self.settings, self.queue, self.embedder, self.repository.resolve
+        )
 
     async def submit(self, content: bytes | None = None, name: str = "notes.md") -> uuid.UUID:
         async with self.sessions.begin() as session:
@@ -229,12 +231,12 @@ async def test_unusable_document_fails(
 
 
 async def test_source_with_too_many_chunks_fails(harness: Harness) -> None:
-    harness.repository.commit({"a.py": b"def f(): ...\n" * 3})
+    harness.repository.commit({"a.py": b"def f(): ...\n" * 2, "b.py": b"def f(): ...\n" * 2})
     source_id = await harness.submit()
 
-    await harness.run(Settings(database_url=harness.settings.database_url, max_source_chunks=2))
+    await harness.run(Settings(database_url=harness.settings.database_url, max_source_chunks=3))
 
-    assert (await harness.source(source_id)).error == "The source has more than 2 chunks"
+    assert (await harness.source(source_id)).error == "The source has more than 3 chunks"
 
 
 async def test_job_time_limit(harness: Harness) -> None:
@@ -289,3 +291,135 @@ async def test_worker_drains_the_queue(harness: Harness) -> None:
     worker.cancel()
     with pytest.raises(asyncio.CancelledError):
         await worker
+
+
+async def test_a_commit_pushed_during_the_run_is_ingested_after_it(harness: Harness) -> None:
+    harness.repository.commit({"a.py": b"def old(): ...\n"})
+    source_id = await harness.submit()
+    harness.embedder.resume.clear()
+    first_run = asyncio.create_task(harness.run())
+    await asyncio.to_thread(harness.embedder.started.wait, 30)
+
+    sha = harness.repository.commit({"a.py": b"def new(): ...\n"})
+    await harness.submit()
+    harness.embedder.resume.set()
+    await first_run
+    assert set(await harness.chunks(source_id)) == {"a.py#old"}
+
+    await harness.run()
+
+    assert set(await harness.chunks(source_id)) == {"a.py#new"}
+    assert (await harness.source(source_id)).commit_sha == sha
+    assert await harness.queue.claim() is None
+
+
+@pytest.fixture
+def interruptions(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
+    """How often chunking each path is cut short before it works, as on a busy machine."""
+    remaining: dict[str, int] = {}
+
+    class FlakyChunker(IsolatedChunker):
+        def chunk(self, path: str, data: bytes) -> ChunkedFile:
+            if remaining.get(path, 0) > 0:
+                remaining[path] -= 1
+                raise InterruptedFileError("The file took too long to process")
+            return super().chunk(path, data)
+
+    monkeypatch.setattr(pipeline_module, "IsolatedChunker", FlakyChunker)
+    return remaining
+
+
+FILES = {"README.md": b"# Title\n\ntext\n", "a.py": b"def f(): ...\n"}
+
+
+async def test_an_interrupted_file_is_tried_again(
+    harness: Harness, interruptions: dict[str, int]
+) -> None:
+    harness.repository.commit(FILES)
+    interruptions["a.py"] = 2
+    source_id = await harness.submit()
+
+    await harness.run()
+
+    source = await harness.source(source_id)
+    assert set(await harness.chunks(source_id)) == {"README.md#title#1", "a.py#f"}
+    assert (source.status, source.error) == (SourceStatus.READY, None)
+    assert source.fingerprint is not None
+
+
+async def test_an_incomplete_revision_is_served_and_processed_again(
+    harness: Harness, interruptions: dict[str, int]
+) -> None:
+    sha = harness.repository.commit(FILES)
+    interruptions["a.py"] = 1000
+    source_id = await harness.submit()
+
+    await harness.run()
+
+    source = await harness.source(source_id)
+    assert set(await harness.chunks(source_id)) == {"README.md#title#1"}
+    assert (source.status, source.commit_sha) == (SourceStatus.READY, sha)
+    assert source.error == "1 file could not be processed in time. Submit the source again to retry"
+
+    interruptions.clear()
+    await harness.submit()
+    await harness.run()
+
+    source = await harness.source(source_id)
+    assert set(await harness.chunks(source_id)) == {"README.md#title#1", "a.py#f"}
+    assert (source.status, source.error) == (SourceStatus.READY, None)
+
+
+async def test_interruptions_of_every_file_keep_the_old_chunks(
+    harness: Harness, interruptions: dict[str, int]
+) -> None:
+    harness.repository.commit(FILES)
+    source_id = await harness.submit()
+    await harness.run()
+    before = await harness.chunks(source_id)
+
+    harness.repository.commit({"a.py": b"def g(): ...\n"})
+    interruptions.update(dict.fromkeys(FILES, 1000))
+    await harness.submit()
+    await harness.run()
+
+    source = await harness.source(source_id)
+    assert source.status is SourceStatus.FAILED
+    assert set(await harness.chunks(source_id)) == set(before)
+
+
+async def test_an_interrupted_document_fails(
+    harness: Harness, interruptions: dict[str, int]
+) -> None:
+    interruptions["notes.md"] = 1000
+    source_id = await harness.submit(b"text")
+
+    await harness.run()
+
+    source = await harness.source(source_id)
+    assert (source.status, source.error) == (
+        SourceStatus.FAILED,
+        "The file took too long to process",
+    )
+
+
+async def test_a_higher_file_limit_adds_the_files_it_admits(harness: Harness) -> None:
+    harness.repository.commit({**FILES, "large.py": b"def large(): ...\n" + b"# x\n" * 1000})
+    source_id = await harness.submit()
+    small = harness.settings.model_copy(update={"max_repo_file_bytes": 1000})
+    await harness.run(small)
+    assert "large.py#large" not in await harness.chunks(source_id)
+
+    await harness.submit()
+    await harness.run()
+
+    assert "large.py#large" in await harness.chunks(source_id)
+
+
+async def test_source_with_too_much_text_fails(harness: Harness) -> None:
+    harness.repository.commit(FILES)
+    source_id = await harness.submit()
+
+    await harness.run(harness.settings.model_copy(update={"max_source_bytes": 300}))
+
+    assert (await harness.source(source_id)).error == "The source has too much text to index"

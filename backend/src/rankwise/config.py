@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     chunk_max_chars: int = Field(default=1800, ge=200)
     chunk_overlap: int = Field(default=200, ge=0)
 
+    # Limits on what is accepted before the worker has had a look at it.
+    max_unfinished_jobs: int = Field(default=100, gt=0)
+    max_stored_upload_bytes: int = Field(default=1024 * _MIB, gt=0)
+
     # Limits on untrusted input.
     max_upload_bytes: int = Field(default=20 * _MIB, gt=0)
     max_pdf_pages: int = Field(default=500, gt=0)
@@ -30,6 +34,8 @@ class Settings(BaseSettings):
     max_repo_text_bytes: int = Field(default=50 * _MIB, gt=0)
     max_repo_file_bytes: int = Field(default=512 * 1024, gt=0)
     max_source_chunks: int = Field(default=50_000, gt=0)
+    # Text, keys and headers of all chunks. The worker holds them in memory.
+    max_source_bytes: int = Field(default=100 * _MIB, gt=0)
     fetch_timeout_seconds: float = Field(default=300, gt=0)
     parse_timeout_seconds: float = Field(default=60, gt=0)
     job_timeout_seconds: float = Field(default=3600, gt=0)

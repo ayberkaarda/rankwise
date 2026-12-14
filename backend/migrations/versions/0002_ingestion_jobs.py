@@ -38,6 +38,10 @@ def upgrade() -> None:
     op.create_check_constraint(op.f("ck_source_attempts"), "source", "attempts >= 0")
     op.add_column("source", sa.Column("claim_token", sa.Uuid(), nullable=True))
     op.add_column(
+        "source",
+        sa.Column("resubmitted", sa.Boolean(), server_default=sa.text("false"), nullable=False),
+    )
+    op.add_column(
         "source", sa.Column("lease_expires_at", sa.DateTime(timezone=True), nullable=True)
     )
 
@@ -62,6 +66,7 @@ def downgrade() -> None:
     op.drop_constraint(op.f("ck_source_attempts"), "source", type_="check")
     for column in (
         "lease_expires_at",
+        "resubmitted",
         "claim_token",
         "attempts",
         "queued_at",

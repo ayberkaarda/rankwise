@@ -1,4 +1,7 @@
+import asyncio
+from collections import Counter
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
@@ -20,13 +23,19 @@ def settings(database_url: str) -> Settings:
     return Settings(database_url=database_url, max_upload_bytes=MAX_UPLOAD_BYTES)
 
 
-@pytest.fixture
-async def client(settings: Settings) -> AsyncIterator[AsyncClient]:
+@asynccontextmanager
+async def _connect(settings: Settings) -> AsyncIterator[AsyncClient]:
     app = create_app(settings, embedder=HashEmbedder())
     async with (
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app), base_url="http://test") as client,
     ):
+        yield client
+
+
+@pytest.fixture
+async def client(settings: Settings) -> AsyncIterator[AsyncClient]:
+    async with _connect(settings) as client:
         yield client
 
 
@@ -224,3 +233,116 @@ async def test_demo_corpus_is_ingested(client: AsyncClient, settings: Settings) 
     assert (source["name"], source["status"]) == ("resilience", "ready")
     assert set(source["languages"]) == {"go", "java", "markdown", "python", "typescript"}
     assert source["chunk_count"] > 1000
+
+
+async def _submit(client: AsyncClient, name: str) -> Response:
+    return await client.post(
+        "/api/sources", json={"kind": "repo", "uri": f"https://github.com/a/{name}"}
+    )
+
+
+async def test_the_number_of_unfinished_jobs_is_limited(settings: Settings) -> None:
+    async with _connect(settings.model_copy(update={"max_unfinished_jobs": 2})) as client:
+        assert (await _upload(client, "a.md", b"text")).status_code == 202
+        assert (await _submit(client, "one")).status_code == 202
+
+        refused = [await _submit(client, "two"), await _upload(client, "b.md", b"text")]
+
+        for response in refused:
+            assert response.status_code == 429
+            assert response.json()["error"]["code"] == "too_many_requests"
+            assert int(response.headers["retry-after"]) > 0
+        # What is already waiting needs no new place.
+        assert (await _submit(client, "one")).status_code == 202
+        assert (await _upload(client, "a.md", b"other text")).status_code == 202
+        assert len((await client.get("/api/sources")).json()["items"]) == 2
+
+        await _work_once(settings)
+        assert (await _submit(client, "two")).status_code == 202
+
+
+async def test_the_stored_upload_bytes_are_limited(settings: Settings) -> None:
+    async with _connect(settings.model_copy(update={"max_stored_upload_bytes": 100})) as client:
+        assert (await _upload(client, "a.md", b"a" * 60)).status_code == 202
+
+        refused = await _upload(client, "b.md", b"b" * 41)
+
+        assert refused.status_code == 507
+        assert refused.json()["error"]["code"] == "insufficient_storage"
+        assert (await _upload(client, "b.md", b"b" * 40)).status_code == 202
+        # A replacement counts instead of what it replaces.
+        assert (await _upload(client, "a.md", b"c" * 60)).status_code == 202
+        assert (await _upload(client, "a.md", b"c" * 61)).status_code == 507
+        assert (await _submit(client, "repository")).status_code == 202
+
+
+@pytest.mark.parametrize(
+    ("limits", "refusal"),
+    [({"max_unfinished_jobs": 3}, 429), ({"max_stored_upload_bytes": 30}, 507)],
+)
+async def test_concurrent_uploads_cannot_exceed_a_limit(
+    settings: Settings, limits: dict[str, int], refusal: int
+) -> None:
+    async with _connect(settings.model_copy(update=limits)) as client:
+        responses = await asyncio.gather(
+            *(_upload(client, f"{number}.md", b"x" * 10) for number in range(12))
+        )
+
+    assert Counter(response.status_code for response in responses) == {202: 3, refusal: 9}
+
+
+async def test_the_bytes_of_a_failed_upload_are_dropped(settings: Settings) -> None:
+    limited = settings.model_copy(update={"max_stored_upload_bytes": 100})
+    async with _connect(limited) as client:
+        broken = b"%PDF-" + b"x" * 90
+        source = (await _upload(client, "a.pdf", broken)).json()
+        assert (await _upload(client, "b.md", b"b" * 90)).status_code == 507
+
+        await _work_once(settings)
+
+        status = (await client.get(f"/api/sources/{source['id']}/status")).json()
+        assert status["status"] == "failed"
+        assert (await _upload(client, "b.md", b"b" * 90)).status_code == 202
+        await _work_once(settings)
+        # The bytes of a document that is ready stay.
+        assert (await _upload(client, "a.pdf", broken)).status_code == 507
+
+
+async def test_the_bytes_are_kept_for_a_run_that_was_asked_for_meanwhile(
+    client: AsyncClient, settings: Settings
+) -> None:
+    broken = b"%PDF-" + b"x" * 90
+    source = (await _upload(client, "a.pdf", broken)).json()
+    engine = create_engine(settings.database_url)
+    queue = JobQueue(create_session_factory(engine), lease_seconds=60, max_attempts=3)
+    claim = await queue.claim()
+    assert claim is not None
+    assert (await _upload(client, "a.pdf", broken)).json()["status"] == "running"
+    await queue.fail(claim, "broken")
+    await engine.dispose()
+
+    await _work_once(settings)
+
+    status = (await client.get(f"/api/sources/{source['id']}/status")).json()
+    assert (status["status"], status["error"]) == (
+        "failed",
+        "The PDF is damaged and cannot be read",
+    )
+
+
+def test_a_full_queue_does_not_keep_the_demo_out(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The worker starts after the demo was queued, so a refusal would stop it from working."""
+    monkeypatch.setenv("RANKWISE_DATABASE_URL", settings.database_url)
+    monkeypatch.setenv("RANKWISE_MAX_UNFINISHED_JOBS", "1")
+
+    async def fill() -> None:
+        async with _connect(Settings()) as client:
+            assert (await _submit(client, "one")).status_code == 202
+            assert (await _submit(client, "two")).status_code == 429
+
+    asyncio.run(fill(), loop_factory=asyncio.SelectorEventLoop)
+    main(["seed-demo"])
+
+    assert capsys.readouterr().out.startswith("resilience: queued")

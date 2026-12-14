@@ -1,6 +1,7 @@
 """The worker process: claims sources one after another until it is told to stop."""
 
 import asyncio
+import ctypes
 import logging
 import signal
 import sys
@@ -28,8 +29,21 @@ async def work(queue: JobQueue, pipeline: Pipeline, poll_seconds: float) -> None
         await asyncio.sleep(poll_seconds)
 
 
+def _hide_environment() -> None:
+    """Keep `/proc/<pid>/environ` and the memory of this process from its own children.
+
+    The parser process runs as the same user. It starts without the database URL, and could
+    otherwise look it up here.
+    """
+    if sys.platform == "linux":
+        pr_set_dumpable = 4
+        if ctypes.CDLL(None, use_errno=True).prctl(pr_set_dumpable, 0, 0, 0, 0) != 0:
+            raise OSError(ctypes.get_errno(), "prctl failed")
+
+
 async def run_worker(settings: Settings) -> None:
     """Run until SIGTERM or Ctrl+C, then give an unfinished source back to the queue."""
+    _hide_environment()
     if sys.platform != "win32":
         task = asyncio.current_task()
         assert task is not None  # noqa: S101 - this is a coroutine

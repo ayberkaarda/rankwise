@@ -13,10 +13,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 from starlette.types import Message
 
+from rankwise.config import Settings
 from rankwise.db.models import Chunk, IngestStage, Source, SourceKind, SourceStatus
 from rankwise.ingest.errors import UnusableFileError
 from rankwise.ingest.formats import DOCUMENT_SUFFIXES, decode_text, suffix_of
-from rankwise.ingest.queue import Submission, submit_document, submit_repository
+from rankwise.ingest.queue import (
+    AdmissionLimits,
+    QueueFullError,
+    Submission,
+    UploadStorageFullError,
+    submit_document,
+    submit_repository,
+)
 from rankwise.ingest.repository_uri import InvalidRepositoryUri, parse_repository_uri
 
 router = APIRouter(prefix="/sources", tags=["sources"])
@@ -25,6 +33,7 @@ _MAX_JSON_BYTES = 16 * 1024
 # Multipart headers and boundaries around a file of the largest allowed size.
 _MULTIPART_ALLOWANCE_BYTES = 16 * 1024
 _MAX_FILE_NAME_CHARS = 200
+_RETRY_AFTER_SECONDS = 60
 
 
 class RepositorySubmission(BaseModel):
@@ -96,17 +105,29 @@ async def create_source(request: Request, session: Session) -> SubmittedSource:
     """Queue a Git repository (JSON) or a Markdown, PDF or text file (multipart).
 
     A repository is identified by its URL and a document by its file name. Submitting either again
-    re-ingests it, which changes nothing unless its content changed.
+    re-ingests it, which changes nothing unless its content changed. Answers 429 while too many
+    sources are unfinished, and 507 if the stored documents take too much space.
     """
     media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
-    if media_type == "application/json":
-        submission = await _submit_repository(request, session)
-    elif media_type == "multipart/form-data":
-        submission = await _submit_document(request, session)
-    else:
+    try:
+        if media_type == "application/json":
+            submission = await _submit_repository(request, session)
+        elif media_type == "multipart/form-data":
+            submission = await _submit_document(request, session)
+        else:
+            raise HTTPException(
+                HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Send application/json or multipart/form-data"
+            )
+    except QueueFullError:
         raise HTTPException(
-            HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Send application/json or multipart/form-data"
-        )
+            HTTPStatus.TOO_MANY_REQUESTS,
+            "Too many sources are waiting to be ingested. Try again later",
+            headers={"Retry-After": str(_RETRY_AFTER_SECONDS)},
+        ) from None
+    except UploadStorageFullError:
+        raise HTTPException(
+            HTTPStatus.INSUFFICIENT_STORAGE, "There is no space left for uploaded documents"
+        ) from None
     await session.commit()
     return SubmittedSource(id=submission.id, status=submission.status)
 
@@ -124,7 +145,11 @@ async def _submit_repository(request: Request, session: AsyncSession) -> Submiss
     except InvalidRepositoryUri as error:
         raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY, str(error)) from None
     return await submit_repository(
-        session, uri=repository.uri, identity=repository.identity, name=repository.name
+        session,
+        uri=repository.uri,
+        identity=repository.identity,
+        name=repository.name,
+        limits=_admission_limits(request),
     )
 
 
@@ -140,7 +165,14 @@ async def _submit_document(request: Request, session: AsyncSession) -> Submissio
     if len(content) > max_bytes:
         raise _too_large(max_bytes)
     _check_content(name, content)
-    return await submit_document(session, name=name, content=content)
+    return await submit_document(
+        session, name=name, content=content, limits=_admission_limits(request)
+    )
+
+
+def _admission_limits(request: Request) -> AdmissionLimits:
+    settings: Settings = request.app.state.settings
+    return AdmissionLimits(settings.max_unfinished_jobs, settings.max_stored_upload_bytes)
 
 
 def _limited(request: Request, max_bytes: int) -> Request:

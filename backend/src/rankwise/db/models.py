@@ -146,6 +146,8 @@ class Source(Base):
     queued_at: Mapped[datetime] = mapped_column(server_default=func.now())
     attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     claim_token: Mapped[uuid.UUID | None]
+    # Submitted again after the current run started, so one more run has to follow.
+    resubmitted: Mapped[bool] = mapped_column(server_default=text("false"))
     lease_expires_at: Mapped[datetime | None]
 
 

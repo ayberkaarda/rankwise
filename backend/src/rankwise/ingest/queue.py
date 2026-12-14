@@ -12,9 +12,22 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import Row, and_, case, delete, func, insert, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Row,
+    and_,
+    case,
+    delete,
+    func,
+    insert,
+    literal,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import InstrumentedAttribute
 
 from rankwise.db.models import (
     Chunk,
@@ -26,6 +39,10 @@ from rankwise.db.models import (
 )
 
 _INSERT_BATCH = 500
+# Submissions take turns on this lock, so that each sees what the ones before it added.
+_ADMISSION_LOCK = 0x72616E6B77697365
+_UNFINISHED = (SourceStatus.QUEUED, SourceStatus.RUNNING)
+_FINISHED = (SourceStatus.READY, SourceStatus.FAILED)
 _REQUEUED: dict[str, Any] = {
     "status": SourceStatus.QUEUED,
     "stage": None,
@@ -35,12 +52,26 @@ _REQUEUED: dict[str, Any] = {
     "attempts": 0,
     "claim_token": None,
     "lease_expires_at": None,
+    "resubmitted": False,
 }
-_FINISHED = (SourceStatus.READY, SourceStatus.FAILED)
+
+
+class QueueFullError(Exception):
+    """Too many sources are unfinished to accept another one."""
+
+
+class UploadStorageFullError(Exception):
+    """The uploaded files would take more space than allowed."""
 
 
 class ClaimLostError(Exception):
     """Another worker or a newer submission took the source over."""
+
+
+@dataclass(frozen=True, slots=True)
+class AdmissionLimits:
+    max_unfinished_jobs: int
+    max_stored_upload_bytes: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,39 +91,52 @@ class Claim:
 
 
 async def submit_repository(
-    session: AsyncSession, *, uri: str, identity: str, name: str
+    session: AsyncSession,
+    *,
+    uri: str,
+    identity: str,
+    name: str,
+    limits: AdmissionLimits | None = None,
 ) -> Submission:
-    """Queue a repository. One that is already waiting or running is left alone."""
+    """Queue a repository, or raise `QueueFullError`.
+
+    One that is waiting is left alone, as its run will see the latest commit. One that is running
+    may have looked too early, so it runs once more afterwards, however often it is submitted.
+    """
+    if limits is not None:
+        await _admit_job(session, SourceKind.REPO, identity, limits)
+    finished = Source.status.in_(_FINISHED)
+    requeued = {**_REQUEUED, "uri": uri, "name": name, "queued_at": func.now()}
+    changes: dict[str, Any] = {
+        column: case((finished, _typed(column, value)), else_=getattr(Source, column))
+        for column, value in requeued.items()
+    }
+    changes["resubmitted"] = or_(Source.resubmitted, Source.status == SourceStatus.RUNNING)
+    # One statement, because the worker can finish the source between two.
     row = (
         await session.execute(
             upsert(Source)
             .values(id=uuid.uuid4(), kind=SourceKind.REPO, uri=uri, identity=identity, name=name)
-            .on_conflict_do_update(
-                index_elements=["kind", "identity"],
-                set_={**_REQUEUED, "uri": uri, "name": name, "queued_at": func.now()},
-                where=Source.status.in_(_FINISHED),
-            )
+            .on_conflict_do_update(index_elements=["kind", "identity"], set_=changes)
             .returning(Source.id, Source.status)
         )
-    ).one_or_none()
-    if row is None:
-        row = (
-            await session.execute(
-                select(Source.id, Source.status).where(
-                    Source.kind == SourceKind.REPO, Source.identity == identity
-                )
-            )
-        ).one()
+    ).one()
     return _submission(row)
 
 
-async def submit_document(session: AsyncSession, *, name: str, content: bytes) -> Submission:
-    """Queue a document. The file name is its identity: another upload replaces the content.
+async def submit_document(
+    session: AsyncSession, *, name: str, content: bytes, limits: AdmissionLimits | None = None
+) -> Submission:
+    """Queue a document, or raise `QueueFullError` or `UploadStorageFullError`.
 
-    New content takes a running source away from its worker. The same content does not.
+    The file name is its identity: another upload replaces the content. New content takes a running
+    source away from its worker. The same content only asks for another run.
     """
     uri = f"upload:{name}"
-    # The no-op update locks the row, so that concurrent uploads of one name take turns.
+    if limits is not None:
+        await _admit_job(session, SourceKind.DOC, uri, limits)
+        await _admit_bytes(session, uri, len(content), limits)
+    # The no-op update locks the row, so the worker cannot finish the source in the meantime.
     row = (
         await session.execute(
             upsert(Source)
@@ -113,16 +157,83 @@ async def submit_document(session: AsyncSession, *, name: str, content: bytes) -
                 set_={"sha256": document.excluded.sha256, "content": document.excluded.content},
             )
         )
+    change = update(Source).where(Source.id == row.id)
     if stored != sha256 or row.status in _FINISHED:
-        row = (
-            await session.execute(
-                update(Source)
-                .where(Source.id == row.id)
-                .values(**_REQUEUED, queued_at=func.now())
-                .returning(Source.id, Source.status)
-            )
-        ).one()
+        change = change.values(**_REQUEUED, queued_at=func.now())
+    else:
+        change = change.values(resubmitted=Source.status == SourceStatus.RUNNING)
+    row = (await session.execute(change.returning(Source.id, Source.status))).one()
     return _submission(row)
+
+
+async def _admit_job(
+    session: AsyncSession, kind: SourceKind, identity: str, limits: AdmissionLimits
+) -> None:
+    """Make sure that there is a place in the queue. Holds the lock until the transaction ends."""
+    await session.execute(select(func.pg_advisory_xact_lock(_ADMISSION_LOCK)))
+    unfinished = Source.status.in_(_UNFINISHED)
+    has_place = await session.scalar(
+        select(unfinished).where(Source.kind == kind, Source.identity == identity)
+    )
+    if not has_place:
+        count = await session.scalar(select(func.count()).select_from(Source).where(unfinished))
+        if (count or 0) >= limits.max_unfinished_jobs:
+            raise QueueFullError
+
+
+async def _admit_bytes(
+    session: AsyncSession, identity: str, size: int, limits: AdmissionLimits
+) -> None:
+    """Make sure that the file fits. The file that it replaces does not count."""
+    others = await session.scalar(
+        select(func.coalesce(func.sum(func.octet_length(SourceDocument.content)), 0))
+        .join(Source, Source.id == SourceDocument.source_id)
+        .where(Source.identity != identity)
+    )
+    if (others or 0) + size > limits.max_stored_upload_bytes:
+        raise UploadStorageFullError
+
+
+def _typed(column: str, value: Any) -> Any:
+    """A literal that has the type of the column, which a plain value inside CASE lacks."""
+    if isinstance(value, ColumnElement | InstrumentedAttribute):
+        return value
+    return literal(value, Source.__table__.c[column].type)
+
+
+def _end_of_run(
+    status: SourceStatus, *, chunk_count: int = 0, error: str | None = None
+) -> dict[str, Any]:
+    """The values that end a run, or queue the next one if it was asked for meanwhile."""
+    outcome = {
+        "status": status,
+        "processed": chunk_count,
+        "total": chunk_count,
+        "error": error,
+        "attempts": Source.attempts,
+        "queued_at": Source.queued_at,
+    }
+    following = {**_REQUEUED, "queued_at": func.now()}
+    values: dict[str, Any] = {
+        column: case(
+            (Source.resubmitted, _typed(column, following[column])), else_=_typed(column, value)
+        )
+        for column, value in outcome.items()
+    }
+    return values | {
+        "stage": None,
+        "claim_token": None,
+        "lease_expires_at": None,
+        "resubmitted": False,
+    }
+
+
+async def _drop_failed_uploads(session: AsyncSession, source_ids: Sequence[uuid.UUID]) -> None:
+    """Free the space of files that failed. Submitting one again sends the file again."""
+    failed = select(Source.id).where(
+        Source.id.in_(source_ids), Source.status == SourceStatus.FAILED
+    )
+    await session.execute(delete(SourceDocument).where(SourceDocument.source_id.in_(failed)))
 
 
 def _submission(row: Row[uuid.UUID, SourceStatus]) -> Submission:
@@ -150,17 +261,17 @@ class JobQueue:
         )
         async with self._session_factory.begin() as session:
             # A source that keeps killing its worker must not be retried for ever.
-            await session.execute(
+            given_up = await session.scalars(
                 update(Source)
                 .where(abandoned, Source.attempts >= self._max_attempts)
                 .values(
-                    status=SourceStatus.FAILED,
-                    stage=None,
-                    error="Ingestion stopped unexpectedly too many times",
-                    claim_token=None,
-                    lease_expires_at=None,
+                    _end_of_run(
+                        SourceStatus.FAILED, error="Ingestion stopped unexpectedly too many times"
+                    )
                 )
+                .returning(Source.id)
             )
+            await _drop_failed_uploads(session, given_up.all())
             following = (
                 select(Source.id)
                 .where(
@@ -187,6 +298,8 @@ class JobQueue:
                         error=None,
                         attempts=Source.attempts + 1,
                         claim_token=token,
+                        # This run sees everything submitted before it.
+                        resubmitted=False,
                         lease_expires_at=func.now() + self._lease,
                     )
                     .returning(Source.id, Source.kind, Source.uri, Source.name, Source.fingerprint)
@@ -233,9 +346,13 @@ class JobQueue:
         strategy: str,
         rows: Sequence[dict[str, Any]],
         commit_sha: str | None,
-        fingerprint: str,
+        fingerprint: str | None,
+        warning: str | None = None,
     ) -> None:
-        """Swap the source's chunks in one transaction, so readers see the old or the new set."""
+        """Swap the source's chunks in one transaction, so readers see the old or the new set.
+
+        Without a fingerprint, the next submission processes the same revision again.
+        """
         async with self._session_factory.begin() as session:
             await session.execute(
                 delete(Chunk).where(
@@ -251,21 +368,16 @@ class JobQueue:
                 claim,
                 len(rows),
                 commit_sha=commit_sha,
+                error=warning,
                 fingerprint=fingerprint,
                 ingested_at=func.now(),
             )
 
     async def fail(self, claim: Claim, message: str) -> None:
+        """Give up on a source. What was stored by earlier runs stays."""
         async with self._session_factory.begin() as session:
-            await self._update(
-                session,
-                claim,
-                status=SourceStatus.FAILED,
-                stage=None,
-                error=message,
-                claim_token=None,
-                lease_expires_at=None,
-            )
+            await self._update(session, claim, **_end_of_run(SourceStatus.FAILED, error=message))
+            await _drop_failed_uploads(session, [claim.source_id])
 
     async def release(self, claim: Claim) -> None:
         """Give an unfinished source back when the worker shuts down."""
@@ -274,20 +386,15 @@ class JobQueue:
             await self._update(session, claim, **(_REQUEUED | {"attempts": attempts}))
 
     async def _finish(
-        self, session: AsyncSession, claim: Claim, chunk_count: int, **values: Any
+        self,
+        session: AsyncSession,
+        claim: Claim,
+        chunk_count: int,
+        error: str | None = None,
+        **values: Any,
     ) -> None:
-        await self._update(
-            session,
-            claim,
-            status=SourceStatus.READY,
-            stage=None,
-            processed=chunk_count,
-            total=chunk_count,
-            error=None,
-            claim_token=None,
-            lease_expires_at=None,
-            **values,
-        )
+        end = _end_of_run(SourceStatus.READY, chunk_count=chunk_count, error=error)
+        await self._update(session, claim, **end, **values)
 
     async def _update(self, session: AsyncSession, claim: Claim, **values: Any) -> None:
         updated = await session.scalar(
