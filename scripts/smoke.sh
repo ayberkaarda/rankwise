@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks a running Compose stack from the outside. Needs bash and curl, and Docker Compose for the
+# Checks a running Compose stack from the outside. What it prints may end up in a public log, so a
+# failure names what is wrong and shows no text of a source, a search or an error message. Needs bash and curl, and Docker Compose for the
 # logs. COMPOSE_PROJECT_NAME names the stack if it does not run under its usual name.
 set -euo pipefail
 
@@ -40,32 +41,35 @@ check_health() {
 fetch() { curl --silent --show-error --fail --max-time 10 "$1"; }
 
 # Prints one field of a flat JSON object: the number, or the text without its quotes.
-json_field() { grep -oE "\"$1\":(\"[^\"]*\"|-?[0-9]+(\.[0-9]+)?(e-?[0-9]+)?)" <<<"$2" | head -n 1 | cut -d: -f2- | tr -d '"'; }
+json_field() { grep -oE "\"$1\":(\"[^\"]*\"|-?[0-9]+(\.[0-9]+)?(e-?[0-9]+)?)" <<<"$2" | head -n 1 | cut -d: -f2- | tr -d '"' || true; }
+
+# Status and progress of a source or an experiment, without names and messages.
+describe_run() { grep -oE '"(status|stage|processed|total|done)":("[a-z]+"|null|[0-9]+)' <<<"$1" | tr '\n' ' ' || true; }
 
 check_demo_corpus() {
   local sources demo id body status count kind deadline=$((SECONDS + ingest_wait_seconds))
   sources="$(fetch "$api_url/api/sources")" || fail "sources: request failed"
   # One source per line, then the one of the demo.
   demo="$(grep '"name":"resilience"' <<<"${sources//'},{'/$'}\n{'}")" ||
-    fail "the demo corpus is not among the sources: $sources"
+    fail "the demo corpus is not among the $(grep -o '"chunk_count"' <<<"$sources" | wc -l) sources"
   id="$(json_field id "$demo")"
 
   while true; do
     body="$(fetch "$api_url/api/sources/$id/status")" || fail "source status: request failed"
     status="$(json_field status "$body")"
     [[ "$status" != ready ]] || break
-    [[ "$status" != failed ]] || fail "the demo corpus could not be ingested: $body"
-    ((SECONDS < deadline)) || fail "no demo corpus after ${ingest_wait_seconds}s: $body"
+    [[ "$status" != failed ]] || fail "the demo corpus could not be ingested, GET /api/sources/$id says why"
+    ((SECONDS < deadline)) || fail "no demo corpus after ${ingest_wait_seconds}s: $(describe_run "$body")"
     sleep 2
   done
 
   for kind in function:100 class:150 method:700 section:200; do
     count="$(json_field "${kind%:*}" "$body" || true)"
-    ((${count:-0} >= ${kind#*:})) || fail "expected at least ${kind#*:} ${kind%:*} chunks: $body"
+    ((${count:-0} >= ${kind#*:})) || fail "expected at least ${kind#*:} ${kind%:*} chunks, found ${count:-0}"
   done
   count="$(json_field chunk_count "$(fetch "$api_url/api/sources/$id")")"
-  [[ "$count" == "$(json_field total "$body")" ]] || fail "chunk_count is $count, but: $body"
-  pass "demo corpus is ingested: $count chunks, $body"
+  [[ "$count" == "$(json_field total "$body")" ]] || fail "chunk_count is $count, but: $(describe_run "$body")"
+  pass "demo corpus is ingested: $count chunks, ${body##*\"chunks_by_kind\":}"
 }
 
 # Prints the whole number that a PromQL query returns, or 0 if it finds nothing.
@@ -133,13 +137,13 @@ check_search() {
   body="$(fetch "$web_url/api/search?q=retry+with+exponential+backoff&mode=$mode&k=3")" ||
     fail "$mode search: request failed"
   first="$(json_field chunk_key "$body")"
-  [[ -n "$first" ]] || fail "$mode search has no result: $body"
+  [[ -n "$first" ]] || fail "$mode search has no result"
   # The side that a mode does not use is null, and hybrid adds up the two sides.
   case "$mode" in
     keyword) [[ "$body" == *'"explain":{"keyword":{"rank":1,'*'"vector":null,'* ]] ;;
     vector) [[ "$body" == *'"explain":{"keyword":null,"vector":{"rank":1,'* ]] ;;
     hybrid) [[ "$body" == *'"contribution":0.'*'"fused_score":0.'* ]] ;;
-  esac || fail "$mode search does not explain its first result: $body"
+  esac || fail "$mode search does not explain its first result, $first"
   pass "$mode search finds and explains $first"
 }
 
@@ -163,15 +167,15 @@ check_experiment() {
   local list id body status variants line metrics count=0 deadline=$((SECONDS + experiment_wait_seconds))
   list="$(fetch "$api_url/api/experiments")" || fail "experiments: request failed"
   # The newest is first, so the seeded one is the last with this name.
-  id="$(grep -oE '\{"id":"[^"]+","name":"Keyword, vector and hybrid"' <<<"$list" | tail -n 1 | cut -d'"' -f4)"
-  [[ -n "$id" ]] || fail "the default experiment is not listed: $list"
+  id="$(grep -oE '\{"id":"[^"]+","name":"Keyword, vector and hybrid"' <<<"$list" | tail -n 1 | cut -d'"' -f4 || true)"
+  [[ -n "$id" ]] || fail "the default experiment is not listed"
 
   while true; do
     body="$(fetch "$web_url/api/experiments/$id")" || fail "experiment: request failed"
     status="$(grep -oE '"status":"[a-z]+"' <<<"$body" | head -n 1 | cut -d'"' -f4)"
     [[ "$status" != 'done' ]] || break
-    [[ "$status" != failed ]] || fail "the experiment failed: $body"
-    ((SECONDS < deadline)) || fail "no result after ${experiment_wait_seconds}s: ${body:0:600}"
+    [[ "$status" != failed ]] || fail "the experiment failed, GET /api/experiments/$id says why"
+    ((SECONDS < deadline)) || fail "no result after ${experiment_wait_seconds}s: $(describe_run "$body")"
     sleep 2
   done
 
@@ -180,7 +184,7 @@ check_experiment() {
   variants="${variants%%'],"per_query":'*}"
   printf '\n%-22s %8s %9s %10s %8s %8s %8s\n' variant nDCG@10 Recall@5 Recall@10 MRR@10 p50_ms p95_ms
   while IFS= read -r line; do
-    metrics="$(metrics_of "$line")" || fail "metrics are missing or out of range: $line"
+    metrics="$(metrics_of "$line")" || fail "metrics of variant $((count + 1)) are missing or out of range"
     # shellcheck disable=SC2086 # six numbers
     LC_ALL=C printf '%-22s %8.4f %9.4f %10.4f %8.4f %8.1f %8.1f\n' "$(json_field label "$line")" $metrics
     count=$((count + 1))
@@ -196,7 +200,7 @@ check_logs() {
   compose_file="$(dirname "${BASH_SOURCE[0]}")/../deploy/docker-compose.yml"
   for service in web api worker; do
     logs="$(docker compose --file "$compose_file" logs --no-color --no-log-prefix "$service" 2>&1)" ||
-      fail "the log of $service cannot be read: $logs"
+      fail "the log of $service cannot be read"
     [[ -n "$logs" ]] || fail "the log of $service is empty, is COMPOSE_PROJECT_NAME right?"
     [[ "$logs" != *"$word"* ]] || fail "the log of $service contains the words of a search"
     [[ "$service" == worker || "$logs" == *"/api/search"* ]] || fail "$service does not log searches"
@@ -220,7 +224,7 @@ curl --silent --show-error --fail --max-time 10 --output /dev/null "$web_url$scr
 pass "web script is served: $script"
 
 missing="$(curl --silent --max-time 10 --write-out ' %{http_code}' "$web_url/api/does-not-exist")"
-[[ "$missing" == '{"error":{"code":"not_found"'*' 404' ]] || fail "unexpected error body: $missing"
+[[ "$missing" == '{"error":{"code":"not_found"'*' 404' ]] || fail "unexpected answer to an unknown route: ${missing##* }"
 pass "unknown API route answers with the error format"
 
 check_demo_corpus
