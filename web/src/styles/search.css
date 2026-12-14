@@ -1,0 +1,739 @@
+/* search form */
+.ask {
+  padding-block: var(--s-5);
+  border-bottom: 1px solid var(--line);
+}
+
+.query {
+  display: flex;
+  gap: var(--s-3);
+}
+
+.query .box {
+  position: relative;
+  flex: 1;
+}
+
+.query .box svg {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  color: var(--ink-2);
+  pointer-events: none;
+}
+
+.query .input {
+  height: 52px;
+  padding-left: 48px;
+  font-size: var(--t-20);
+  line-height: 28px;
+}
+
+.query .btn {
+  height: 52px;
+  padding-inline: var(--s-5);
+  font-size: var(--t-16);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4) var(--s-5);
+  align-items: start;
+  margin-top: var(--s-4);
+}
+
+.controls .more {
+  display: contents;
+}
+
+.controls .source {
+  width: 208px;
+}
+
+.controls .count {
+  width: 88px;
+}
+
+.balance {
+  width: 280px;
+}
+
+.balance input {
+  display: block;
+  width: 100%;
+  height: 24px;
+  /* The track lines up with the middle of the controls beside it. */
+  margin: 8px 0 2px;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.balance input::-webkit-slider-runnable-track {
+  height: 10px;
+  border-radius: var(--r-mark);
+  background: linear-gradient(90deg, var(--kw) var(--cut), var(--vec) var(--cut));
+}
+
+.balance input::-moz-range-track {
+  height: 10px;
+  border-radius: var(--r-mark);
+  background: linear-gradient(90deg, var(--kw) var(--cut), var(--vec) var(--cut));
+}
+
+.balance input::-webkit-slider-thumb {
+  width: 14px;
+  height: 24px;
+  margin-top: -7px;
+  border: 2px solid var(--bg);
+  border-radius: 4px;
+  appearance: none;
+  background: var(--ink);
+}
+
+.balance input::-moz-range-thumb {
+  width: 10px;
+  height: 20px;
+  border: 2px solid var(--bg);
+  border-radius: 4px;
+  background: var(--ink);
+}
+
+.balance .ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--t-13);
+  line-height: 18px;
+}
+
+.balance .ends span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tries {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.tries .btn {
+  height: auto;
+  min-height: var(--h-control);
+  padding-block: 8px;
+  font-weight: var(--w-regular);
+  text-align: left;
+  white-space: normal;
+}
+
+/* result list */
+.results {
+  padding-block: var(--s-5) var(--s-8);
+}
+
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-4);
+  align-items: baseline;
+  padding-bottom: var(--s-4);
+}
+
+.stale {
+  opacity: 0.45;
+}
+
+.hits {
+  position: relative;
+}
+
+/* The slide handles positions, so the browser must not correct the scroll on top of it. */
+.hits ol {
+  overflow-anchor: none;
+}
+
+.ghosts {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.ghosts:empty {
+  display: none;
+}
+
+.ghosts .hit {
+  position: absolute;
+  right: 0;
+  left: 0;
+  background: var(--bg);
+}
+
+.hit {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  padding-block: var(--s-5);
+  border-top: 1px solid var(--line);
+  scroll-margin-top: var(--s-4);
+}
+
+.hit > .body {
+  grid-column: 2;
+}
+
+.rank {
+  display: block;
+  font-size: var(--t-28);
+  line-height: 32px;
+  font-weight: var(--w-strong);
+}
+
+.was {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--t-13);
+  line-height: 18px;
+}
+
+.hit h3 {
+  padding-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.location {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s-4);
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: var(--t-13);
+  line-height: 18px;
+}
+
+.location .mono {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* why a result is here */
+.why {
+  display: grid;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+}
+
+.barline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 60px;
+  gap: var(--s-3);
+  align-items: center;
+}
+
+.barline .total {
+  font-weight: var(--w-strong);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.bar {
+  display: flex;
+  gap: 2px;
+  height: 24px;
+  border-radius: var(--r-mark);
+  background: var(--surface);
+}
+
+.bar > span {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  font-size: var(--t-13);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: width var(--d-move) var(--ease-move);
+}
+
+.bar > span:last-child {
+  border-radius: 0 var(--r-mark) var(--r-mark) 0;
+}
+
+.bar .seg-keyword {
+  background: var(--kw);
+  color: var(--on-kw);
+  container-type: inline-size;
+}
+
+.bar .seg-vector {
+  background: var(--vec);
+  color: var(--on-vec);
+  container-type: inline-size;
+}
+
+.bar b {
+  padding-inline: var(--s-2);
+}
+
+/* A cut number is worse than none. The arithmetic and the accessible name still have it. */
+@container (max-width: 53px) {
+  .bar b {
+    display: none;
+  }
+}
+
+.bar .seg-missing {
+  justify-content: center;
+  border: 1px dashed var(--line-strong);
+  color: var(--ink-2);
+}
+
+.sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px var(--s-5);
+  padding-right: 72px;
+  font-size: var(--t-14);
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sides p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s-2);
+  align-items: baseline;
+}
+
+.sides .mark {
+  align-self: center;
+}
+
+.sum {
+  color: var(--ink-2);
+  font-family: var(--font-code);
+  font-size: var(--t-13);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+/* snippets */
+.code {
+  margin-top: var(--s-3);
+  overflow: hidden;
+  border-radius: var(--r-control);
+  background: var(--surface);
+}
+
+.code .context {
+  padding: 8px 12px 0 58px;
+  color: var(--ink-2);
+  font-family: var(--font-code);
+  font-size: var(--t-13);
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.code ol {
+  padding: 10px 0;
+  overflow-x: auto;
+  font-family: var(--font-code);
+  font-size: var(--t-14);
+  line-height: 21px;
+}
+
+.code ol:focus-visible {
+  outline-offset: -2px;
+}
+
+.code li {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+}
+
+.code li > i {
+  position: sticky;
+  left: 0;
+  flex: none;
+  width: 58px;
+  padding-right: 16px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-style: normal;
+  text-align: right;
+  user-select: none;
+}
+
+/* Isolated and left to right, so control characters in a chunk cannot reorder the line. */
+.code code {
+  min-height: 21px;
+  padding-right: 16px;
+  direction: ltr;
+  font: inherit;
+  tab-size: 4;
+  unicode-bidi: isolate;
+  white-space: pre;
+}
+
+.tok-keyword,
+.tok-strong,
+.tok-heading {
+  font-weight: var(--w-strong);
+}
+
+.tok-comment,
+.tok-string,
+.tok-syntax {
+  color: var(--ink-2);
+}
+
+.tok-comment,
+.tok-emphasis {
+  font-style: italic;
+}
+
+mark {
+  padding: 0 1px;
+  border-bottom: 2px solid var(--kw);
+  border-radius: 2px 2px 0 0;
+  background: var(--kw-tint);
+  color: var(--ink);
+}
+
+mark > [class] {
+  color: inherit;
+}
+
+.prose {
+  display: grid;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+  padding: 12px 16px;
+  border-radius: var(--r-control);
+  background: var(--surface);
+}
+
+.prose > p {
+  max-width: 72ch;
+  overflow-wrap: anywhere;
+}
+
+.prose > .heading {
+  font-weight: var(--w-strong);
+}
+
+.prose > .item + .item {
+  margin-top: -4px;
+}
+
+.prose > pre,
+.prose .tok-code {
+  font-family: var(--font-code);
+  font-size: var(--t-14);
+}
+
+.prose > pre {
+  overflow-x: auto;
+  line-height: 21px;
+  tab-size: 4;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s-5);
+  margin-top: var(--s-2);
+}
+
+/* rail */
+.results .rail {
+  position: sticky;
+  top: var(--s-5);
+}
+
+.map {
+  width: 100%;
+  height: auto;
+  margin-top: var(--s-3);
+}
+
+.map text {
+  fill: var(--ink-2);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.map .head,
+.map .place {
+  fill: var(--ink);
+  font-size: 14px;
+  font-weight: var(--w-strong);
+}
+
+.map .box {
+  fill: var(--raised);
+}
+
+.map a:hover .box {
+  fill: var(--line);
+}
+
+.map a:focus-visible {
+  outline: none;
+}
+
+.map a:focus-visible .box {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.map g {
+  transition: opacity var(--d-hover);
+}
+
+.map .faded {
+  opacity: 0.25;
+}
+
+.map path {
+  fill: none;
+  stroke-width: 2;
+  transition: d var(--d-move) var(--ease-move);
+}
+
+.map .line-keyword {
+  stroke: var(--kw);
+}
+
+.map .line-vector {
+  stroke: var(--vec);
+}
+
+.map .dot-keyword {
+  fill: var(--kw);
+}
+
+.map .dot-vector {
+  fill: var(--vec);
+}
+
+.map .rule {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.map .unused {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 1.5;
+}
+
+.time {
+  display: grid;
+  gap: 6px;
+  margin-top: var(--s-3);
+}
+
+.time li {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) 56px;
+  gap: var(--s-3);
+  align-items: center;
+  font-size: var(--t-14);
+  line-height: 20px;
+}
+
+.time .track,
+.time .track i {
+  display: block;
+  height: 10px;
+}
+
+.time .track i {
+  border-radius: 0 var(--r-mark) var(--r-mark) 0;
+}
+
+.time .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* While the slider is dragged, values follow at once. */
+[data-still] .bar > span,
+[data-still] .map path {
+  transition: none;
+}
+
+@media (max-width: 1080px) {
+  .results .rail {
+    position: static;
+    order: -1;
+  }
+}
+
+/* Between the wide and the narrow layout the two panels sit side by side, at their own size. */
+@media (min-width: 721px) and (max-width: 1080px) {
+  .controls .source {
+    width: 176px;
+  }
+
+  .results .rail {
+    grid-template-columns: var(--rail) minmax(0, 1fr);
+    gap: 56px;
+    align-items: start;
+  }
+}
+
+@media (max-width: 720px) {
+  .ask {
+    padding-block: var(--s-4) var(--s-2);
+  }
+
+  .ask:has(.more.open) {
+    padding-bottom: var(--s-4);
+  }
+
+  .query {
+    gap: var(--s-2);
+  }
+
+  .query .input {
+    padding-right: 8px;
+    padding-left: 40px;
+    font-size: var(--t-16);
+  }
+
+  .query .box svg {
+    left: 12px;
+  }
+
+  .query .btn {
+    padding-inline: var(--s-4);
+  }
+
+  .controls {
+    gap: var(--s-3);
+  }
+
+  .controls .field {
+    flex: 1 1 100%;
+  }
+
+  .controls .segmented {
+    display: flex;
+    width: 100%;
+  }
+
+  .controls .segmented label {
+    flex: 1 1 0;
+    padding: 0 6px;
+  }
+
+  .controls .fold {
+    margin-block: -4px;
+  }
+
+  .controls .more {
+    display: none;
+  }
+
+  .controls .more.open {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-3);
+    width: 100%;
+  }
+
+  .controls .source {
+    flex: 1 1 0;
+    width: auto;
+  }
+
+  .controls .count {
+    flex: 0 0 88px;
+  }
+
+  .balance {
+    width: 100%;
+  }
+
+  .results .two {
+    gap: var(--s-4);
+  }
+
+  .results:has(.two) {
+    padding-top: 0;
+  }
+
+  .results .rail {
+    gap: 0;
+  }
+
+  .results .panel {
+    border-bottom: 1px solid var(--line);
+  }
+
+  .results .panel > :is(h2, .meta) {
+    display: none;
+  }
+
+  .results .fold-body {
+    margin-top: 0;
+    padding-bottom: var(--s-4);
+  }
+
+  .map {
+    margin-top: 0;
+  }
+
+  .hit {
+    grid-template-columns: 52px minmax(0, 1fr);
+    padding-block: var(--s-4) var(--s-5);
+  }
+
+  .hit > .body {
+    grid-column: 1 / -1;
+  }
+
+  .location .mono {
+    flex: 1 0 100%;
+  }
+
+  .barline {
+    grid-template-columns: minmax(0, 1fr) 58px;
+    gap: var(--s-2);
+  }
+
+  .sides {
+    grid-template-columns: minmax(0, 1fr);
+    padding-right: 0;
+  }
+
+  .code li > i {
+    width: 40px;
+    padding-right: 10px;
+  }
+
+  .code .context {
+    padding-left: 40px;
+  }
+}
+
+/* Forced colours would paint both sides alike, so the marks keep theirs and vector gains a texture. */
+@media (forced-colors: active) {
+  .bar > :is(.seg-keyword, .seg-vector),
+  .mark,
+  .map,
+  .time .track i {
+    forced-color-adjust: none;
+  }
+
+  .bar .seg-vector {
+    background-image: repeating-linear-gradient(45deg, transparent 0 4px, rgb(0 0 0 / 35%) 4px 5px);
+  }
+}

@@ -1,0 +1,620 @@
+/* Element defaults, the page frame and the controls that every page shares. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+body {
+  --gutter: 64px;
+
+  margin: 0;
+  min-height: 100vh;
+  overflow-x: clip;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 var(--t-16) / 24px var(--font-ui);
+  -webkit-text-size-adjust: 100%;
+}
+
+:is(h1, h2, h3, p, ul, ol, figure, pre, fieldset) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+:is(ul, ol) {
+  list-style: none;
+}
+
+h1 {
+  font-size: var(--t-28);
+  line-height: 32px;
+  font-weight: var(--w-strong);
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+h2 {
+  font-size: var(--t-20);
+  line-height: 28px;
+  font-weight: var(--w-strong);
+}
+
+h3 {
+  font-size: var(--t-16);
+  line-height: 24px;
+  font-weight: var(--w-strong);
+}
+
+b {
+  font-weight: var(--w-strong);
+}
+
+a {
+  color: var(--accent);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+a:hover {
+  color: var(--accent-hover);
+}
+
+:is(button, input, select) {
+  margin: 0;
+  font: inherit;
+  color: inherit;
+}
+
+svg {
+  display: block;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Focus lands here after a page change. The page itself is not a control, so it draws no ring. */
+main:focus,
+#results:focus {
+  outline: none;
+}
+
+/* text helpers */
+.mono {
+  font-family: var(--font-code);
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.dim {
+  color: var(--ink-2);
+}
+
+.small {
+  font-size: var(--t-14);
+  line-height: 20px;
+}
+
+.meta {
+  font-size: var(--t-13);
+  line-height: 18px;
+  color: var(--ink-2);
+}
+
+.title-16 {
+  font-size: var(--t-16);
+  line-height: 24px;
+}
+
+.lede {
+  max-width: 68ch;
+  color: var(--ink-2);
+}
+
+.vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* page frame */
+.wrap {
+  width: 100%;
+  max-width: calc(var(--page-max) + 2 * var(--gutter));
+  margin: 0 auto;
+  padding-inline: var(--gutter);
+}
+
+.page {
+  padding-block: var(--s-6) var(--s-8);
+}
+
+.two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--rail);
+  gap: 56px;
+  align-items: start;
+}
+
+.rail {
+  display: grid;
+  gap: var(--s-6);
+}
+
+.panel h2 + .meta {
+  margin-top: 2px;
+}
+
+.skip {
+  position: absolute;
+  z-index: 3;
+  top: 10px;
+  left: var(--gutter);
+  padding: 10px var(--s-4);
+  border-radius: var(--r-control);
+  background: var(--raised);
+  color: var(--ink);
+  font-size: var(--t-14);
+  line-height: 20px;
+}
+
+.skip:not(:focus) {
+  clip-path: inset(50%);
+}
+
+.top {
+  border-bottom: 1px solid var(--line);
+}
+
+.top .wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--s-6);
+  height: 60px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  font-size: var(--t-20);
+  line-height: 28px;
+  font-weight: var(--w-strong);
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+
+.brand:hover {
+  color: var(--ink);
+}
+
+.top nav {
+  display: flex;
+  flex: 1;
+  gap: var(--s-1);
+  align-self: stretch;
+}
+
+.top nav a {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--s-3);
+  border-block: 2px solid transparent;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+
+.top nav a:hover {
+  color: var(--ink);
+}
+
+.top nav a[aria-current='page'] {
+  border-bottom-color: var(--accent);
+  color: var(--ink);
+  font-weight: var(--w-strong);
+}
+
+/* buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  height: var(--h-control);
+  padding: 0 var(--s-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--t-14);
+  line-height: 20px;
+  font-weight: var(--w-strong);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--d-hover),
+    border-color var(--d-hover);
+}
+
+.btn:hover {
+  background: var(--raised);
+  color: var(--ink);
+}
+
+.btn:active {
+  background: var(--line);
+}
+
+.btn.pri {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.btn.pri:is(:hover, :active) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+
+.btn.quiet {
+  padding-inline: var(--s-2);
+  border-color: transparent;
+}
+
+.btn:disabled {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  cursor: not-allowed;
+}
+
+.txt {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: var(--t-14);
+  line-height: 20px;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.txt:hover {
+  color: var(--accent-hover);
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+}
+
+/* fields */
+.field {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+
+.label {
+  padding: 0;
+  color: var(--ink-2);
+  font-size: var(--t-13);
+  line-height: 18px;
+}
+
+/* A grid gap does not apply to a legend. */
+legend.label {
+  margin-bottom: 6px;
+}
+
+.input,
+.select {
+  width: 100%;
+  height: var(--h-control);
+  padding: 0 var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  background-color: var(--surface);
+  font-size: var(--t-14);
+  line-height: 20px;
+}
+
+.input::placeholder {
+  color: var(--ink-2);
+  opacity: 1;
+}
+
+.input[aria-invalid='true'] {
+  border-color: var(--failed);
+}
+
+.select {
+  appearance: none;
+  padding-right: 32px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--ink-2) 50%),
+    linear-gradient(-45deg, transparent 50%, var(--ink-2) 50%);
+  background-position:
+    right 17px center,
+    right 12px center;
+  background-repeat: no-repeat;
+  background-size: 5px 5px;
+  text-overflow: ellipsis;
+}
+
+.segmented {
+  display: inline-flex;
+  height: var(--h-control);
+  padding: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  background: var(--surface);
+}
+
+.segmented label {
+  position: relative;
+  display: flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 14px;
+  border-radius: 4px;
+  color: var(--ink-2);
+  font-size: var(--t-14);
+  line-height: 20px;
+  cursor: pointer;
+  transition: background-color var(--d-hover);
+}
+
+.segmented label:hover {
+  color: var(--ink);
+}
+
+.segmented label.on {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--ink);
+  font-weight: var(--w-strong);
+}
+
+.segmented input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.segmented label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* A panel header that only narrow screens have. The panel is always open on wide screens. */
+.fold {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  width: 100%;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fold > span {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--ink-2);
+  font-size: var(--t-14);
+  line-height: 20px;
+}
+
+.fold[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+/* The two retrievers. Keyword is a square on the left, vector a circle on the right, everywhere. */
+.mark {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+}
+
+.mark-keyword {
+  border-radius: 2px;
+  background: var(--kw);
+}
+
+.mark-vector {
+  border-radius: 50%;
+  background: var(--vec);
+}
+
+.mark-hybrid {
+  width: 9px;
+  height: 9px;
+  border-radius: 1px;
+  background: var(--fused);
+  transform: rotate(45deg);
+}
+
+.mark-none {
+  box-shadow: inset 0 0 0 1.5px var(--line-strong);
+}
+
+/* states */
+.say {
+  display: grid;
+  gap: var(--s-3);
+  justify-items: start;
+  max-width: 60ch;
+}
+
+.say.wide {
+  max-width: none;
+}
+
+.say h2 {
+  overflow-wrap: anywhere;
+}
+
+.alert {
+  display: grid;
+  gap: var(--s-2);
+  justify-items: start;
+  width: 100%;
+  padding: var(--s-4) var(--s-5);
+  border-radius: var(--r-control);
+  background: var(--failed-tint);
+  overflow-wrap: anywhere;
+}
+
+.alert h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.alert h2 svg {
+  flex: none;
+  color: var(--failed);
+}
+
+.alert .buttons {
+  margin-top: var(--s-2);
+}
+
+/* Blank rows while a list loads. Nothing pulses. */
+.blanks > div {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  padding-block: var(--s-4);
+  border-top: 1px solid var(--line);
+}
+
+.blanks > div > div {
+  display: grid;
+  gap: 10px;
+}
+
+.blanks :is(i, span) {
+  display: block;
+  height: 16px;
+  border-radius: var(--r-mark);
+  background: var(--surface);
+}
+
+.blanks i {
+  width: 24px;
+  height: 24px;
+}
+
+.blanks span:nth-child(2) {
+  height: 24px;
+}
+
+@media (max-width: 1080px) {
+  .two {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-5);
+  }
+}
+
+@media (max-width: 720px), (pointer: coarse) {
+  :root {
+    --h-control: 44px;
+  }
+}
+
+@media (max-width: 720px) {
+  body {
+    --gutter: 16px;
+  }
+
+  /* 16 px keeps phones from zooming in on focus. */
+  .input,
+  .select {
+    font-size: var(--t-16);
+  }
+
+  .page {
+    padding-block: var(--s-5) var(--s-7);
+  }
+
+  .top .wrap {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 var(--s-3);
+    height: auto;
+    padding-top: 6px;
+  }
+
+  .top nav {
+    flex: 1 0 100%;
+    order: 3;
+    gap: 0;
+    height: 44px;
+    margin-inline: -12px;
+  }
+
+  .fold {
+    display: flex;
+  }
+
+  .fold-body:not(.open) {
+    display: none;
+  }
+
+  .only-wide {
+    display: none;
+  }
+
+  .alert {
+    padding: var(--s-4);
+  }
+
+  .alert .btn,
+  .say .buttons .btn {
+    flex: 1 1 auto;
+  }
+
+  .say .buttons {
+    width: 100%;
+  }
+
+  .blanks > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .blanks > div > i {
+    display: none;
+  }
+}
+
+@media (min-width: 721px) {
+  .only-narrow {
+    display: none;
+  }
+}
