@@ -5,8 +5,9 @@ that CDN delivers would run with access to the whole API, so the files are bundl
 """
 
 from pathlib import Path
+from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 
 router = APIRouter(prefix="/docs", include_in_schema=False)
@@ -61,3 +62,24 @@ async def get_docs_file(name: str) -> FileResponse:
     if file is None:
         raise HTTPException(404)
     return FileResponse(file, media_type=_MEDIA_TYPES[file.suffix], headers=_HEADERS)
+
+
+def describe_authentication(app: FastAPI) -> None:
+    """Add the access token to the schema, which gives the page its "Authorize" button.
+
+    Applies to all operations. The few that are open say so themselves.
+    """
+    describe = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        schema = describe()
+        schemes = schema.setdefault("components", {}).setdefault("securitySchemes", {})
+        schemes["AccessToken"] = {
+            "type": "http",
+            "scheme": "bearer",
+            "description": "The access token of this installation. The README says how to get it.",
+        }
+        schema["security"] = [{"AccessToken": []}]
+        return schema
+
+    app.openapi = openapi  # type: ignore[method-assign]
