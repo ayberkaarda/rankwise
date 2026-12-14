@@ -65,6 +65,10 @@ services:
     volumes:
       - db-data:/var/lib/postgresql/data
       - db-socket:/var/run/postgresql
+      # For `docker compose exec db access-token` and `database-url`. PostgreSQL itself does not use
+      # them, and whoever controls this container has all the data without them.
+      - access-token:/run/rankwise/access
+      - owner-password:/run/rankwise/owner:ro
     healthcheck:
       # Over TCP, because the temporary server of the first start listens on the socket only.
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "rankwise", "-d", "rankwise"]
@@ -76,16 +80,13 @@ services:
 
   roles:
     # Creates the access token, the passwords and the roles, through the socket of the database and
-    # without a network. `docker compose run --rm -T roles access-token` prints the token.
+    # without a network.
     <<: *confined
     image: rankwise-db
     pull_policy: never
     command: ["prepare-roles"]
     user: postgres
     network_mode: none
-    environment: &access-token
-      # Empty, and then the stack makes one, unless it is set in the environment or in deploy/.env.
-      RANKWISE_ACCESS_TOKEN: ${RANKWISE_ACCESS_TOKEN:-}
     volumes:
       - db-socket:/var/run/postgresql
       - access-token:/run/rankwise/access
@@ -174,9 +175,10 @@ services:
     environment:
       RANKWISE_DATABASE_URL: postgresql+psycopg://rankwise_api@db:5432/rankwise
       RANKWISE_DATABASE_PASSWORD_FILE: /run/rankwise/api/password
-      # The variable is here as well, so that the API starts again with another token.
-      <<: [*telemetry, *access-token]
+      # The only source of the token. RANKWISE_ACCESS_TOKEN would win over the file, so it must not be
+      # set here: a changed file would then have no effect.
       RANKWISE_ACCESS_TOKEN_FILE: /run/rankwise/access/token
+      <<: *telemetry
     volumes:
       - api-password:/run/rankwise/api:ro
       - access-token:/run/rankwise/access:ro

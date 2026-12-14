@@ -19,22 +19,8 @@ for role in owner api worker; do
     [ -s "$file" ] || new-secret | store "$file"
 done
 
-# A token that somebody chose replaces the one that is there. Without one, that stays.
 token_file=/run/rankwise/access/token
-if [ -n "${RANKWISE_ACCESS_TOKEN:-}" ]; then
-    case "$RANKWISE_ACCESS_TOKEN" in
-        *[!!-~]*) usable=no ;;
-        *) usable=yes ;;
-    esac
-    if [ "$usable" = no ] || [ "${#RANKWISE_ACCESS_TOKEN}" -lt 24 ]; then
-        echo "RANKWISE_ACCESS_TOKEN needs at least 24 printable ASCII characters without spaces" >&2
-        exit 1
-    fi
-    printf '%s' "$RANKWISE_ACCESS_TOKEN" | store "$token_file"
-elif [ ! -s "$token_file" ]; then
-    new-secret | store "$token_file"
-fi
-unset RANKWISE_ACCESS_TOKEN
+[ -s "$token_file" ] || new-secret | store "$token_file"
 
 OWNER_PASSWORD="$(cat /run/rankwise/owner/password)"
 API_PASSWORD="$(cat /run/rankwise/api/password)"
@@ -84,4 +70,4 @@ WHERE relation.relnamespace = 'public'::regnamespace
 ALTER ROLE rankwise PASSWORD NULL;
 SQL
 
-echo "roles are ready. To print the access token, run: docker compose -f deploy/docker-compose.yml run --rm -T roles access-token"
+echo "roles are ready. To print the access token, run: docker compose -f deploy/docker-compose.yml exec -T db access-token"
