@@ -11,21 +11,32 @@ from rankwise.api.routers import health
 from rankwise.config import Settings
 from rankwise.db.session import create_engine, create_session_factory
 from rankwise.embedding import Embedder, artifacts
+from rankwise.embedding.check import check_inference
 from rankwise.embedding.onnx import OnnxEmbedder
 
 logger = logging.getLogger(__name__)
 
 
-async def _load_embedder(settings: Settings) -> Embedder | None:
-    """Load the model, or return None so that /api/health can report the problem."""
-    try:
-        embedder = await asyncio.to_thread(OnnxEmbedder, settings.embedding_model_dir)
-    except Exception:
-        logger.exception("embedding model could not be loaded")
-        return None
+def _load_model(settings: Settings) -> Embedder:
+    embedder = OnnxEmbedder(settings.embedding_model_dir)
     logger.info(
-        "embedding model ready: %s@%s", artifacts.MODEL_REPOSITORY, artifacts.MODEL_REVISION
+        "embedding model loaded: %s@%s", artifacts.MODEL_REPOSITORY, artifacts.MODEL_REVISION
     )
+    return embedder
+
+
+async def _prepare_embedder(settings: Settings, embedder: Embedder | None) -> Embedder | None:
+    """Return an embedder that passed a real inference.
+
+    Returns None after a failure, so that the API starts and /api/health can report the problem.
+    """
+    try:
+        if embedder is None:
+            embedder = await asyncio.to_thread(_load_model, settings)
+        await asyncio.to_thread(check_inference, embedder)
+    except Exception:
+        logger.exception("embedding model is not usable")
+        return None
     return embedder
 
 
@@ -37,13 +48,14 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = create_engine(settings.database_url)
-        app.state.settings = settings
-        app.state.engine = engine
-        app.state.session_factory = create_session_factory(engine)
-        app.state.embedder = embedder or await _load_embedder(settings)
         try:
+            app.state.settings = settings
+            app.state.engine = engine
+            app.state.session_factory = create_session_factory(engine)
+            app.state.embedder = await _prepare_embedder(settings, embedder)
             yield
         finally:
+            app.state.embedder = None
             await engine.dispose()
 
     app = FastAPI(
