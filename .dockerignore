@@ -5,10 +5,14 @@
 !backend/alembic.ini
 !backend/src
 !backend/migrations
-!web
+!web/package.json
+!web/package-lock.json
+!web/index.html
+!web/tsconfig*.json
+!web/vite.config.ts
+!web/src
 !deploy/nginx.conf
 
-web/node_modules
-web/dist
-web/coverage
+**/.env*
+**/.npmrc
 **/__pycache__
