@@ -28,7 +28,8 @@ export const ResultCard = memo(function ResultCard({
   const [expanded, setExpanded] = useState(false);
   const [sumChoice, setSumChoice] = useState<boolean | null>(null);
   const sumOpen = sumChoice ?? rank === 1;
-  const isCut = excerpt.to - excerpt.from < lines.length;
+  const isCut = excerpt.start > 0 || excerpt.end < result.text.length;
+  const all = lines.length > 1 ? `all ${lines.length} lines` : 'the whole text';
 
   return (
     <>
@@ -54,7 +55,7 @@ export const ResultCard = memo(function ResultCard({
             <ContributionBar result={result} scale={scale} />
           ) : (
             <>
-              <Reason explain={explain} candidates={candidates} />
+              <Reason explain={explain} />
               <ContributionBar result={result} scale={scale} />
               <div className="sides">
                 <SideFacts side="keyword" explain={explain} candidates={candidates} />
@@ -68,8 +69,7 @@ export const ResultCard = memo(function ResultCard({
           result={result}
           lines={lines}
           matches={matches}
-          from={expanded ? 0 : excerpt.from}
-          to={expanded ? lines.length : excerpt.to}
+          range={expanded ? { start: 0, end: result.text.length } : excerpt}
         />
         <div className="actions">
           {isCut && (
@@ -81,7 +81,7 @@ export const ResultCard = memo(function ResultCard({
                 setExpanded(!expanded);
               }}
             >
-              {expanded ? 'Show fewer lines' : `Show all ${lines.length} lines`}
+              {expanded ? 'Show less' : `Show ${all}`}
             </button>
           )}
           {scale.kind !== 'single' && (
@@ -103,8 +103,8 @@ export const ResultCard = memo(function ResultCard({
   );
 });
 
-function Reason({ explain, candidates }: { explain: SearchResult['explain']; candidates: number }) {
-  const { lead, detail } = reasonFor(explain, candidates);
+function Reason({ explain }: { explain: SearchResult['explain'] }) {
+  const { lead, detail } = reasonFor(explain);
   return (
     <p>
       <b>{lead}</b> {detail}

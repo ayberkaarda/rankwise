@@ -1,4 +1,4 @@
-import type { Range } from './segments';
+import { firstEndingAfter, type Range } from './segments';
 
 /** A part of a document that is laid out on its own. Lines are indexes, `to` exclusive. */
 export interface ProseBlock {
@@ -9,7 +9,8 @@ export interface ProseBlock {
   indent: number;
 }
 
-const FENCE = /^\s*(`{3,}|~{3,})/;
+/** The marks and what follows them. After backticks, more backticks mean code within a sentence. */
+const FENCE = /^\s*(`{3,}(?!.*`)|~{3,})(.*)$/;
 const HEADING = /^ {0,3}#{1,6}(\s|$)/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s/;
 
@@ -21,6 +22,7 @@ export function proseBlocks(
   text: string,
   lines: readonly Range[],
   markdown: boolean,
+  matches: readonly Range[],
 ): ProseBlock[] {
   const blocks: ProseBlock[] = [];
   let open: ProseBlock | null = null;
@@ -31,21 +33,26 @@ export function proseBlocks(
     blocks.push(open);
   };
 
+  const isMatched = (line: Range) => {
+    const match = matches[firstEndingAfter(matches, line.start)];
+    return match !== undefined && match.start < line.end;
+  };
+
   for (const [index, range] of lines.entries()) {
     const line = text.slice(range.start, range.end);
     const current = open as ProseBlock | null;
-    const marker = markdown ? FENCE.exec(line)?.[1] : undefined;
+    const [, marker, info = ''] = (markdown && FENCE.exec(line)) || [];
 
     if (fence !== null && current) {
-      if (marker?.startsWith(fence)) {
+      const closes = marker?.startsWith(fence) && !info.trim();
+      if (!closes || isMatched(range)) current.to = index + 1;
+      if (closes) {
         fence = null;
         open = null;
-      } else {
-        current.to = index + 1;
       }
     } else if (marker) {
-      // The block is the code alone. Its look says what the fence says in plain text.
-      start('preformatted', index + 1, index + 1);
+      // The look of the block says what the fence does, so the line itself is only needed for a match.
+      start('preformatted', isMatched(range) ? index : index + 1, index + 1);
       fence = marker;
     } else if (!line.trim()) {
       open = null;

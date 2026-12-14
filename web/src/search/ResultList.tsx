@@ -1,5 +1,6 @@
 import { type SyntheticEvent, useLayoutEffect, useMemo, useRef } from 'react';
 
+import { resultId } from './describe';
 import { scaleOf } from './explain';
 import type { RerankMotion } from './rerankMotion';
 import { ResultCard } from './ResultCard';
@@ -49,17 +50,17 @@ export function ResultList({ ranking, motion, onActivate }: ResultListProps) {
         {response.results.map((result) => (
           // Keyed by chunk, so a result keeps its element, and its open parts, when its rank changes.
           <li
-            key={result.chunk_key}
+            key={resultId(result)}
             className="hit"
             id={`r${result.rank}`}
-            data-key={result.chunk_key}
+            data-key={resultId(result)}
             tabIndex={-1}
           >
             <ResultCard
               result={result}
               scale={scale}
               candidates={response.candidates}
-              previousRank={previousRanks.get(result.chunk_key)}
+              previousRank={previousRanks.get(resultId(result))}
             />
           </li>
         ))}

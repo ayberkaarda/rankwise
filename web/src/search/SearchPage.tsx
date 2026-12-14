@@ -23,6 +23,7 @@ export function SearchPage() {
   const ready = useMemo(() => sources?.filter(({ status }) => status === 'ready') ?? [], [sources]);
 
   const gestureRef = useRef<Gesture>(NO_GESTURE);
+  const lastDrag = useRef<number | null>(null);
   const [motion] = useState(() => new RerankMotion());
   const { ranking, error, pending, retry } = useSearchResults(params, gestureRef, motion.capture);
   const slow = useDelayed(pending);
@@ -38,8 +39,10 @@ export function SearchPage() {
 
   function change(next: Partial<SearchParams>, gesture: Gesture = NO_GESTURE) {
     gestureRef.current = gesture;
-    // The slider replaces the address, so that a drag does not bury the page before it in the history.
-    navigate(searchHref({ ...params, ...next }), { replace: gesture.drag !== null });
+    // Every change is a step in the history. The searches during one drag of the slider share theirs.
+    const sameDrag = gesture.drag !== null && gesture.drag === lastDrag.current;
+    lastDrag.current = gesture.drag;
+    navigate(searchHref({ ...params, ...next }), { replace: sameDrag });
   }
 
   let body = null;
@@ -48,9 +51,10 @@ export function SearchPage() {
     body = <NothingIndexed sources={sources} />;
   } else if (!params.q) {
     body = <BeforeFirstQuery onChange={change} />;
-  } else if (error && !slow) {
+  } else if (error && !pending) {
     body = <SearchError error={error} params={params} onChange={change} onRetry={retry} />;
-  } else if (ranking) {
+  } else if (ranking && (ranking.response.results.length > 0 || !pending)) {
+    // An empty answer stands only for its own query, so it does not stay for the next one.
     const { response } = ranking;
     const waiting = response.query === params.q ? 'Ranking again' : 'Searching';
     announcement = slow ? waiting : describe(response);
@@ -94,12 +98,13 @@ export function SearchPage() {
 }
 
 /** Names the settings too, so that a new order is announced even when the count stays the same. */
-function describe({ results, query, mode, fusion, alpha }: SearchResponse): string {
+function describe(response: SearchResponse): string {
+  const { results, query, mode, fusion } = response;
   const count = results.length === 0 ? 'No results' : plural(results.length, 'result');
   let how: string = mode;
   if (fusion === 'rrf') how = 'RRF';
-  if (fusion === 'weighted') {
-    how = `weighted fusion, vector ${Math.round((alpha ?? 0.5) * 100)}%`;
+  if (response.fusion === 'weighted') {
+    how = `weighted fusion, vector ${Math.round(response.alpha * 100)}%`;
   }
   return `${count} for ${query}, ranked by ${how}`;
 }

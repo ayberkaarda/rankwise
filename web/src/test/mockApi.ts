@@ -22,6 +22,11 @@ const CANDIDATES = 50;
 const KEYWORD_RANGE = [0.031, 0.512] as const;
 const VECTOR_RANGE = [0.588, 0.842] as const;
 
+type SearchSettings =
+  | { mode: 'hybrid'; fusion: 'rrf'; rrf_k: number }
+  | { mode: 'hybrid'; fusion: 'weighted'; alpha: number }
+  | { mode: 'keyword' | 'vector'; fusion: null };
+
 function scaled(value: number, [low, high]: readonly [number, number]): number {
   return (value - low) / (high - low);
 }
@@ -86,22 +91,23 @@ export function searchResponse(query: URLSearchParams): SearchResponse {
       },
     ];
   });
+  let settings: SearchSettings = { mode: 'hybrid', fusion: 'rrf', rrf_k: RRF_K };
+  if (alpha !== null) settings = { mode: 'hybrid', fusion: 'weighted', alpha };
+  if (mode !== 'hybrid') settings = { mode, fusion: null };
   results.sort((a, b) => b.score - a.score || (a.chunk_key < b.chunk_key ? -1 : 1));
 
   return {
+    ...settings,
     query: query.get('q') ?? '',
-    mode,
-    fusion,
     k,
-    alpha,
-    rrf_k: RRF_K,
     candidates: CANDIDATES,
     timings_ms: {
       embed: mode === 'keyword' ? null : 6.2,
       keyword: mode === 'vector' ? null : 4.1,
       vector: mode === 'keyword' ? null : 3.4,
       fuse: hybrid ? 0.2 : null,
-      total: hybrid ? 10.6 : mode === 'vector' ? 9.8 : 4.3,
+      explain: 1.1,
+      total: hybrid ? 11.7 : mode === 'vector' ? 10.9 : 5.4,
     },
     results: results.slice(0, k).map((result, index) => ({ rank: index + 1, ...result })),
   };
@@ -170,6 +176,13 @@ export class MockApi {
       source.name === name
         ? { ...source, status: 'ready', chunk_count: 1060, languages: { go: 1060 } }
         : source,
+    );
+  }
+
+  /** Let the worker give up on a source. */
+  fail(name: string) {
+    this.sources = this.sources.map((source) =>
+      source.name === name ? { ...source, status: 'failed' } : source,
     );
   }
 

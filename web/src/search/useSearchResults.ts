@@ -2,6 +2,7 @@ import { type RefObject, useEffect, useRef, useState } from 'react';
 
 import { type ApiError, search, toApiError } from '../api/client';
 import type { SearchResponse } from '../api/schemas';
+import { resultId } from './describe';
 import { requestKey, type SearchParams } from './params';
 
 /**
@@ -17,7 +18,7 @@ export const NO_GESTURE: Gesture = { drag: null, live: false };
 
 export interface Ranking {
   response: SearchResponse;
-  /** Chunk key to rank before the last change of settings. Empty after a new query. */
+  /** Result id to rank before the last change of settings. Empty after a new query. */
   previousRanks: ReadonlyMap<string, number>;
   animate: boolean;
 }
@@ -40,7 +41,7 @@ export interface SearchResults {
 const NO_RANKS: ReadonlyMap<string, number> = new Map();
 
 function ranksOf(response: SearchResponse): ReadonlyMap<string, number> {
-  return new Map(response.results.map((result) => [result.chunk_key, result.rank]));
+  return new Map(response.results.map((result) => [resultId(result), result.rank]));
 }
 
 function baseline(previous: Settled | null, next: SearchResponse, drag: number | null) {

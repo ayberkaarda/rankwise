@@ -1,22 +1,30 @@
 import { describe, expect, test } from 'vitest';
 
+import type { SearchResponse } from '../api/schemas';
 import { find, respond, resultWith } from '../test/results';
 import { arithmetic, reasonFor, type Scale, scaleNote, scaleOf } from './explain';
 
-const keyword = (rank: number) => ({ rank, score: 0.4, contribution: 1 / (60 + rank) });
-const vector = (rank: number) => ({ rank, similarity: 0.8, contribution: 1 / (60 + rank) });
+const keyword = (rank: number, contribution = 1 / (60 + rank)) => ({
+  rank,
+  score: 0.4,
+  contribution,
+});
+const vector = (rank: number, contribution = 1 / (60 + rank)) => ({
+  rank,
+  similarity: 0.8,
+  contribution,
+});
 
+// A sentence may only repeat what the response says: who returned the chunk, where, and how much each
+// side added. Why a side left a chunk out is not in there.
 describe('reasonFor', () => {
   test.each([
-    [{ vector: vector(2) }, 'Vector only. No query term appears in this chunk.'],
+    [{ vector: vector(2) }, 'Vector only. No term of the query matches this chunk.'],
     [
       { vector: vector(2), matched_terms: ['retry'] },
-      'Vector only. It has query terms but fell outside the keyword top 50.',
+      'Vector only. Terms of the query match, but it is not among the keyword candidates.',
     ],
-    [
-      { keyword: keyword(4) },
-      'Keyword only. The words match, but the meaning fell outside the vector top 50.',
-    ],
+    [{ keyword: keyword(4) }, 'Keyword only. It is not among the vector candidates.'],
     [
       { keyword: keyword(3), vector: vector(3) },
       'Both sides agree. Keyword put it 3rd, vector 3rd.',
@@ -27,20 +35,32 @@ describe('reasonFor', () => {
     ],
     [
       { keyword: keyword(12), vector: vector(8) },
-      'Vector pulled it up. Keyword alone put it 12th, vector 8th.',
+      'Vector added more. Keyword put it 12th, vector 8th.',
     ],
     [
       { keyword: keyword(22), vector: vector(41) },
-      'Keyword pulled it up. Vector alone put it 41st, keyword 22nd.',
+      'Keyword added more. Keyword put it 22nd, vector 41st.',
     ],
   ])('%j', (sides, sentence) => {
-    const { lead, detail } = reasonFor(resultWith(sides).explain, 50);
+    const { lead, detail } = reasonFor(resultWith(sides).explain);
     expect(`${lead} ${detail}`).toBe(sentence);
   });
 
-  test('names the real number of candidates', () => {
-    const { detail } = reasonFor(resultWith({ keyword: keyword(4) }).explain, 20);
-    expect(detail).toContain('vector top 20');
+  test('the side that added more is named, even when the other one ranked it higher', () => {
+    const sides = { keyword: keyword(10, 0.4), vector: vector(1, 0.1) };
+    expect(reasonFor(resultWith(sides).explain).lead).toBe('Keyword added more.');
+  });
+
+  test('a side without weight gets no credit', () => {
+    const sides = { keyword: keyword(10, 0.4), vector: vector(1, 0) };
+    expect(reasonFor(resultWith(sides).explain).lead).toBe('Keyword gave the whole score.');
+  });
+
+  test('equal shares and no shares', () => {
+    const equal = { keyword: keyword(10, 0.3), vector: vector(1, 0.3) };
+    expect(reasonFor(resultWith(equal).explain).lead).toBe('Both sides added the same.');
+    const nothing = { keyword: keyword(50, 0), vector: vector(50, 0) };
+    expect(reasonFor(resultWith(nothing).explain).lead).toBe('Neither side added to the score.');
   });
 });
 
@@ -52,7 +72,7 @@ describe('scaleOf', () => {
   });
 
   test('RRF follows the constant that the response reports', () => {
-    expect(scaleOf({ ...respond(), rrf_k: 10 }).max).toBeCloseTo(2 / 11);
+    expect(scaleOf({ ...respond(), rrf_k: 10 } as SearchResponse).max).toBeCloseTo(2 / 11);
   });
 
   test('a weighted slot is the weight of its side', () => {

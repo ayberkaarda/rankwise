@@ -1,6 +1,14 @@
 import type { SearchResult } from '../api/schemas';
 import { languageName } from '../lib/format';
 
+/**
+ * Identifies a result within and across responses. A chunk key is only unique within its source, so two
+ * forks of one repository share theirs.
+ */
+export function resultId({ source_id: source, chunk_key: key }: SearchResult): string {
+  return `${source} ${key}`;
+}
+
 export function isProseChunk(kind: string): boolean {
   return kind === 'section' || kind === 'paragraph';
 }

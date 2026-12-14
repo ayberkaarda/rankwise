@@ -3,6 +3,7 @@ import { expect, test, vi } from 'vitest';
 
 import type { SearchResponse } from '../api/schemas';
 import { find, respond } from '../test/results';
+import { resultId } from './describe';
 import { RankMap } from './RankMap';
 
 function draw(response: SearchResponse, active: string | null = null) {
@@ -60,13 +61,13 @@ test('draws the first 10 of a longer list', () => {
 
 test('the active result keeps its lines and the others fade', () => {
   const response = respond();
-  const { count, onActivate } = draw(response, find(response, 'withJitter').chunk_key);
+  const { count, onActivate } = draw(response, resultId(find(response, 'withJitter')));
   // Every result has a group of lines and a group of marks.
   expect(count('g')).toBe(20);
   expect(count('g.faded')).toBe(18);
 
   fireEvent.focus(screen.getByRole('link', { name: /^Result 1,/ }));
-  expect(onActivate).toHaveBeenCalledWith(response.results[0]?.chunk_key);
+  expect(onActivate).toHaveBeenCalledWith(resultId(find(response, 'RetryPolicy.next_delay')));
 });
 
 test('an active result outside the map fades nothing', () => {

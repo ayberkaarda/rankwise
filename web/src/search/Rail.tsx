@@ -65,6 +65,7 @@ const STAGES = [
   { key: 'keyword', label: 'Keyword', color: 'var(--kw)' },
   { key: 'vector', label: 'Vector', color: 'var(--vec)' },
   { key: 'fuse', label: 'Fuse', color: 'var(--fused)' },
+  { key: 'explain', label: 'Explain', color: 'var(--fused)' },
 ] as const;
 
 function TimePanel({ response }: { response: SearchResponse }) {
@@ -74,8 +75,8 @@ function TimePanel({ response }: { response: SearchResponse }) {
     const ms = timings[key];
     return ms === null ? [] : [{ label, color, ms }];
   });
-  // Say it only when the numbers really show it.
-  const overlap = stages.reduce((sum, { ms }) => sum + ms, 0) > total;
+  // Stages that add up to more than the total must have overlapped. Anything less proves nothing.
+  const overlap = response.mode === 'hybrid' && stages.reduce((sum, { ms }) => sum + ms, 0) > total;
 
   return (
     <section className="panel">
@@ -89,11 +90,11 @@ function TimePanel({ response }: { response: SearchResponse }) {
         }}
       />
       <h2>Time</h2>
-      {response.mode === 'hybrid' && overlap && (
-        <p className="meta">
-          Keyword and vector run side by side, so the stages add up to more than the total.
-        </p>
-      )}
+      <p className="meta">
+        {overlap
+          ? 'Keyword runs at the same time as Embed and Vector, so the stages add up to more than the total.'
+          : 'Total is the whole search on the server, including waiting and work between the stages.'}
+      </p>
       <ul className={open ? 'fold-body time open' : 'fold-body time'} id="time">
         {stages.map(({ label, color, ms }) => (
           <li key={label}>

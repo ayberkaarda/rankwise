@@ -1,5 +1,5 @@
 import type { SearchResult } from '../api/schemas';
-import { titleOf } from './describe';
+import { resultId, titleOf } from './describe';
 import type { Side } from './explain';
 
 /** Results and ranks that share one scale. Deeper ranks go below the line. */
@@ -36,9 +36,9 @@ export function RankMap({ results, candidates, active, onActivate }: RankMapProp
 
   const axisY = (side: Side, rank: number) =>
     rank <= NEAR ? nearY(rank) : deepY(deep[side].indexOf(rank));
-  const isActive = shown.some((result) => result.chunk_key === active);
+  const isActive = shown.some((result) => resultId(result) === active);
   const fade = (result: SearchResult) =>
-    isActive && result.chunk_key !== active ? 'faded' : undefined;
+    isActive && resultId(result) !== active ? 'faded' : undefined;
 
   return (
     <svg
@@ -82,7 +82,7 @@ export function RankMap({ results, candidates, active, onActivate }: RankMapProp
         const boxY = nearY(result.rank);
         return (
           // The key is the chunk, so after a new ranking each line moves with its result.
-          <g key={result.chunk_key} className={fade(result)}>
+          <g key={resultId(result)} className={fade(result)}>
             {keyword && (
               <path
                 className="line-keyword"
@@ -103,7 +103,7 @@ export function RankMap({ results, candidates, active, onActivate }: RankMapProp
         const keywordY = keyword ? axisY('keyword', keyword.rank) : 0;
         const vectorY = vector ? axisY('vector', vector.rank) : 0;
         return (
-          <g key={result.chunk_key} className={fade(result)}>
+          <g key={resultId(result)} className={fade(result)}>
             {keyword && (
               <>
                 <rect
@@ -133,7 +133,7 @@ export function RankMap({ results, candidates, active, onActivate }: RankMapProp
       {shown.map((result) => {
         const { keyword, vector } = result.explain;
         const activate = () => {
-          onActivate(result.chunk_key);
+          onActivate(resultId(result));
         };
         const reset = () => {
           onActivate(null);

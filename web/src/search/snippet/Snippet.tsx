@@ -11,14 +11,14 @@ interface SnippetProps {
   result: SearchResult;
   lines: readonly Range[];
   matches: readonly Range[];
-  /** Line indexes into the chunk, `to` exclusive. */
-  from: number;
-  to: number;
+  /** The part of the text to show. It can start and end within a line. */
+  range: Range;
 }
 
 export function Snippet(props: SnippetProps) {
-  const tokens = useTokens(props.result.text, props.result.lang);
-  return isProseChunk(props.result.kind) ? (
+  const { result, range } = props;
+  const tokens = useTokens(result.text, range.end, result.lang);
+  return isProseChunk(result.kind) ? (
     <ProseSnippet {...props} tokens={tokens} />
   ) : (
     <CodeSnippet {...props} tokens={tokens} />
@@ -27,20 +27,33 @@ export function Snippet(props: SnippetProps) {
 
 type LayerProps = SnippetProps & { tokens: readonly Token[] };
 
-function CodeSnippet({ result, lines, matches, tokens, from, to }: LayerProps) {
+function clip(line: Range, { start, end }: Range): Range {
+  return { start: Math.max(line.start, start), end: Math.min(line.end, end) };
+}
+
+function CodeSnippet({ result, lines, matches, tokens, range }: LayerProps) {
+  const { from, to } = linesIn(lines, range);
   const first = result.start_line + from;
+  const last = result.start_line + to - 1;
   const shown = lines.slice(from, to);
-  const context = codeContext(result, shown);
+  const context = codeContext(result, range);
   return (
     <figure className="code">
       {context && <div className="context">{context}</div>}
       {/* Long lines scroll sideways, so the list takes focus to be scrolled from the keyboard. */}
-      <ol tabIndex={0} aria-label={`Code, lines ${first} to ${first + shown.length - 1}`}>
+      <ol tabIndex={0} aria-label={`Code, lines ${first} to ${last}`}>
         {shown.map((line, index) => (
           <li key={line.start}>
             <i aria-hidden="true">{first + index}</i>
             <code>
-              <Runs text={result.text} range={line} tokens={tokens} matches={matches} />
+              {line.start < range.start && <Cut />}
+              <Runs
+                text={result.text}
+                range={clip(line, range)}
+                tokens={tokens}
+                matches={matches}
+              />
+              {line.end > range.end && <Cut />}
             </code>
           </li>
         ))}
@@ -49,32 +62,56 @@ function CodeSnippet({ result, lines, matches, tokens, from, to }: LayerProps) {
   );
 }
 
-function ProseSnippet({ result, lines, matches, tokens, from, to }: LayerProps) {
+/** Marks a line that goes on outside the excerpt. */
+function Cut() {
+  return <span className="dim">…</span>;
+}
+
+/** The lines that a range touches, as indexes with `to` exclusive. */
+function linesIn(lines: readonly Range[], { start, end }: Range): { from: number; to: number } {
+  const from = lines.findIndex((line) => line.end >= start);
+  const after = lines.findIndex((line) => line.start > end);
+  return { from: Math.max(from, 0), to: after === -1 ? lines.length : after };
+}
+
+function ProseSnippet({ result, lines, matches, tokens, range }: LayerProps) {
   const blocks = useMemo(
-    () => proseBlocks(result.text, lines, result.lang === 'markdown'),
-    [result.text, result.lang, lines],
+    () => proseBlocks(result.text, lines, result.lang === 'markdown', matches),
+    [result.text, result.lang, lines, matches],
   );
   const context = proseContext(result);
   const shown = blocks.flatMap((block) => {
-    if (block.from >= to || block.to <= from) return [];
-    let start = lines[Math.max(block.from, from)]?.start ?? 0;
-    const end = lines[Math.min(block.to, to) - 1]?.end ?? start;
+    const whole = { start: lines[block.from]?.start ?? 0, end: lines[block.to - 1]?.end ?? 0 };
+    const part = clip(whole, range);
+    if (part.start >= part.end) return [];
     if (block.kind === 'heading') {
       // The weight already says that this is a heading.
-      start += /^[\s#]*/.exec(result.text.slice(start, end))?.[0].length ?? 0;
+      part.start += /^[\s#]*/.exec(result.text.slice(part.start, part.end))?.[0].length ?? 0;
       const isTitle =
         block.from === 0 &&
         blocks.length > 1 &&
-        result.text.slice(start, end).trim() === result.symbol;
-      if (isTitle && !matches.some((match) => match.start < end)) return [];
+        result.text.slice(part.start, part.end).trim() === result.symbol;
+      if (isTitle && !matches.some((match) => match.start < part.end)) return [];
     }
-    return [{ block, range: { start, end } }];
+    // A part that ends with a line reads as complete. Only a cut within a line needs a sign.
+    const within = (offset: number) => result.text[offset] !== '\n';
+    const cut = {
+      start: whole.start < part.start && within(part.start - 1),
+      end: whole.end > part.end && within(part.end),
+    };
+    return [{ block, part, cut }];
   });
   return (
     <div className="prose">
       {context && <p className="meta">{context}</p>}
-      {shown.map(({ block, range }) => {
-        const content = <Runs text={result.text} range={range} tokens={tokens} matches={matches} />;
+      {shown.map(({ block, part, cut }) => {
+        const content = (
+          <>
+            {cut.start && block.kind !== 'heading' && <Cut />}
+            <Runs text={result.text} range={part} tokens={tokens} matches={matches} />
+            {cut.end && <Cut />}
+          </>
+        );
         if (block.kind === 'preformatted') {
           return (
             <pre key={block.from} tabIndex={0}>
@@ -102,11 +139,8 @@ const squeeze = (text: string) => text.replace(/\s+/g, '');
  * The context header is written for the embedding model: the path, the scope and the signature. The path
  * is already above the snippet and the signature is often its first line, so only the rest is shown.
  */
-function codeContext(
-  { context_header: header, path, text }: SearchResult,
-  shown: readonly Range[],
-) {
-  const visible = squeeze(text.slice(shown[0]?.start, shown.at(-1)?.end));
+function codeContext({ context_header: header, path, text }: SearchResult, shown: Range) {
+  const visible = squeeze(text.slice(shown.start, shown.end));
   return header
     .split('\n')
     .filter((line) => line.trim() && line !== path && !visible.includes(squeeze(line)))

@@ -78,3 +78,35 @@ test('a chunk without a heading is named after its file', () => {
   draw({ symbol: null }, '2.3.0');
   expect(screen.getByRole('heading')).toHaveTextContent('CHANGELOG.md');
 });
+
+test('a huge line is cut around its match until it is asked for', async () => {
+  await loadTokenizer();
+  const text = `def generated(): ${'call("retry") or '.repeat(4000)}`;
+  const spans = [...text.matchAll(/retry/g)].map(({ index }): [number, number] => [
+    index,
+    index + 5,
+  ]);
+  const { explain } = find(respond(), 'RetryPolicy.next_delay');
+  const { container } = draw({
+    text,
+    end_line: 58,
+    explain: { ...explain, matched_spans: spans.slice(2000) },
+  });
+  const shown = () => container.querySelector('.code ol')?.textContent.length ?? 0;
+  expect(container.querySelector('mark')).toHaveTextContent('retry');
+  expect(shown()).toBeLessThan(2000);
+  expect(container.querySelectorAll('.code ol *').length).toBeLessThan(500);
+
+  await userEvent.click(screen.getByRole('button', { name: 'Show the whole text' }));
+  expect(shown()).toBeGreaterThan(text.length);
+});
+
+test('prose that stops at the end of a line gets no sign of a cut', () => {
+  const text = Array.from({ length: 9 }, (_, index) => `line ${index}`).join('\n');
+  const { explain } = find(respond(), 'Exponential backoff');
+  const { container } = draw(
+    { text, explain: { ...explain, matched_spans: [] } },
+    'Exponential backoff',
+  );
+  expect(container.querySelector('.prose')).toHaveTextContent(/line 5$/);
+});

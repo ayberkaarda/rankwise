@@ -5,6 +5,9 @@ import type { Gesture } from './useSearchResults';
 
 const DEBOUNCE_MS = 150;
 
+/** Counts across sliders, because a new one appears each time that weighted fusion is chosen. */
+let lastGesture = 0;
+
 interface BalanceSliderProps {
   /** The weight of the vector side, as the API takes it. */
   alpha: number;
@@ -18,14 +21,27 @@ interface BalanceSliderProps {
 export function BalanceSlider({ alpha, onChange }: BalanceSliderProps) {
   const [draft, setDraft] = useState<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const drag = useRef({ id: 0, active: false });
+  const drag = useRef({ id: lastGesture, active: false });
+  const latest = useRef(onChange);
 
-  useEffect(
-    () => () => {
+  // A change waits for a pause. By then another setting may have changed, so it goes to the newest one.
+  useEffect(() => {
+    latest.current = onChange;
+  });
+
+  useEffect(() => {
+    // Back and forward bring their own balance, so a change that is still waiting is dropped.
+    const cancel = () => {
       clearTimeout(timer.current);
-    },
-    [],
-  );
+      drag.current.active = false;
+      setDraft(null);
+    };
+    window.addEventListener('popstate', cancel);
+    return () => {
+      window.removeEventListener('popstate', cancel);
+      clearTimeout(timer.current);
+    };
+  }, []);
 
   const keyword = Math.round((draft ?? 1 - alpha) * 100);
   const vector = 100 - keyword;
@@ -35,12 +51,12 @@ export function BalanceSlider({ alpha, onChange }: BalanceSliderProps) {
     const { id, active } = drag.current;
     // A drag keeps its own value until it ends, because the thumb is ahead of the last search.
     if (!active) setDraft(null);
-    onChange(Math.round((1 - value) * 100) / 100, { drag: id, live: active });
+    latest.current(Math.round((1 - value) * 100) / 100, { drag: id, live: active });
   }
 
   function change(value: number) {
     setDraft(value);
-    if (!drag.current.active) drag.current.id += 1;
+    if (!drag.current.active) drag.current.id = lastGesture += 1;
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       commit(value);
@@ -68,7 +84,7 @@ export function BalanceSlider({ alpha, onChange }: BalanceSliderProps) {
         style={{ '--cut': `${keyword}%` } as CSSProperties}
         aria-valuetext={`Vector ${vector}%, keyword ${keyword}%`}
         onPointerDown={() => {
-          drag.current = { id: drag.current.id + 1, active: true };
+          drag.current = { id: (lastGesture += 1), active: true };
         }}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}

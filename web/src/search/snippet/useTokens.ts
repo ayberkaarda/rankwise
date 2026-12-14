@@ -32,7 +32,17 @@ function subscribe(listener: () => void) {
 
 const NO_TOKENS: readonly Token[] = [];
 
-export function useTokens(text: string, lang: string | null): readonly Token[] {
+/** Tokenising is synchronous. Beyond this, plain text at once is better than styled text later. */
+const MAX_TOKENISED = 50_000;
+
+/**
+ * The tokens of `text` up to `end`. Nothing after the shown part is read, but everything before it is,
+ * because only the start of a docstring tells that the lines in view belong to one.
+ */
+export function useTokens(text: string, end: number, lang: string | null): readonly Token[] {
   const run = useSyncExternalStore(subscribe, () => tokenize);
-  return useMemo(() => (run && lang ? run(text, lang) : NO_TOKENS), [run, text, lang]);
+  return useMemo(
+    () => (run && lang && end <= MAX_TOKENISED ? run(text.slice(0, end), lang) : NO_TOKENS),
+    [run, text, end, lang],
+  );
 }

@@ -98,44 +98,53 @@ function pickQueries({ queries }: EvalSet): string[] {
   return [...new Set(texts)].slice(0, SUGGESTIONS);
 }
 
+/**
+ * What is known is that nothing met the conditions of the query, not which word is missing. Quoted phrases
+ * and exclusions bind both sides, so vector search is no way out of those.
+ */
 export function NoResults({ params, onChange }: { params: SearchParams; onChange: Change }) {
   const keyword = params.mode === 'keyword';
-  let explanation = 'No source has chunks to compare with.';
-  if (params.source !== null) explanation = 'The chosen source has no chunks to compare with.';
-  if (keyword) {
-    explanation =
-      'Keyword search needs at least one of the words. Search by vector to find chunks with a similar meaning.';
+  const quoted = params.q.includes('"');
+  const unquoted = params.q.replaceAll('"', ' ').replace(/\s+/g, ' ').trim();
+
+  const hints: string[] = [];
+  if (quoted) hints.push('A quoted phrase has to occur word for word.');
+  else if (keyword) {
+    hints.push(
+      'Keyword search needs at least one of the words. Vector search finds chunks with a similar meaning.',
+    );
   }
+  if (/(^|\s)-\S/.test(params.q)) hints.push('Chunks with a word after a minus sign are left out.');
+  if (params.source !== null) hints.push('Only one source was searched.');
+
+  const actions: { label: string; change: Partial<SearchParams> }[] = [];
+  if (quoted && unquoted) actions.push({ label: 'Search without quotes', change: { q: unquoted } });
+  if (keyword && !quoted) actions.push({ label: 'Search by vector', change: { mode: 'vector' } });
+  if (params.source !== null)
+    actions.push({ label: 'Search all sources', change: { source: null } });
+
   return (
     <div className="say">
       <h2 className="title-16">
-        {keyword ? 'No chunk contains' : 'Nothing to rank for'} “{params.q}”
+        {keyword ? 'No keyword results' : 'No results'} for {quoted ? params.q : `“${params.q}”`}
       </h2>
-      <p>{explanation}</p>
-      <div className="buttons">
-        {keyword && (
-          <button
-            className="btn pri"
-            type="button"
-            onClick={() => {
-              onChange({ mode: 'vector' });
-            }}
-          >
-            Search by vector
-          </button>
-        )}
-        {params.source !== null && (
-          <button
-            className={keyword ? 'btn' : 'btn pri'}
-            type="button"
-            onClick={() => {
-              onChange({ source: null });
-            }}
-          >
-            Search all sources
-          </button>
-        )}
-      </div>
+      <p>{hints.length > 0 ? hints.join(' ') : 'The search found no chunk to rank.'}</p>
+      {actions.length > 0 && (
+        <div className="buttons">
+          {actions.map(({ label, change }, index) => (
+            <button
+              key={label}
+              className={index === 0 ? 'btn pri' : 'btn'}
+              type="button"
+              onClick={() => {
+                onChange(change);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -147,19 +156,25 @@ interface SearchErrorProps {
   onRetry: () => void;
 }
 
+/** Plain words for the codes that the search has. Any other error speaks for itself. */
+const CAUSES: Record<string, string> = {
+  embedder_unavailable:
+    'The embedding model is not responding, so the vector side has no query to compare. Keyword search does not need it.',
+  search_timeout:
+    'The search took too long, so the server stopped it. Try again, use more specific words, or choose one source.',
+};
+CAUSES.service_unavailable = CAUSES.embedder_unavailable ?? '';
+
 export function SearchError({ error, params, onChange, onRetry }: SearchErrorProps) {
-  const embedderDown = error.code === 'embedder_unavailable' && params.mode !== 'keyword';
+  const embedderDown = /^(embedder|service)_unavailable$/.test(error.code);
+  const keywordWorks = embedderDown && params.mode !== 'keyword';
   return (
     <ErrorPanel
       title="The search did not run"
-      message={
-        embedderDown
-          ? 'The embedding model is not responding, so the vector side has no query to compare. Keyword search does not need it.'
-          : error.message
-      }
+      message={CAUSES[error.code] ?? error.message}
       code={error.code}
     >
-      {embedderDown && (
+      {keywordWorks && (
         <button
           className="btn pri"
           type="button"
@@ -170,7 +185,7 @@ export function SearchError({ error, params, onChange, onRetry }: SearchErrorPro
           Search by keyword
         </button>
       )}
-      <button className={embedderDown ? 'btn' : 'btn pri'} type="button" onClick={onRetry}>
+      <button className={keywordWorks ? 'btn' : 'btn pri'} type="button" onClick={onRetry}>
         Try again
       </button>
     </ErrorPanel>

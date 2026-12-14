@@ -3,10 +3,10 @@ import { describe, expect, test } from 'vitest';
 import { CORPUS, unmark } from '../../test/corpus';
 import { tokenize } from './grammars';
 import { proseBlocks } from './prose';
-import { excerptWindow, lineRanges, normaliseSpans, segment, type Token } from './segments';
+import { excerptRange, lineRanges, normaliseSpans, segment, type Token } from './segments';
 
 function runs(text: string, spans: [number, number][], tokens: Token[] = []) {
-  const matches = normaliseSpans(spans, text.length);
+  const matches = normaliseSpans(spans, text);
   return segment(text, { start: 0, end: text.length }, tokens, matches).map(({ match, parts }) => ({
     match,
     parts: parts.map(({ text: part, kind }) => (kind ? `${kind}:${part}` : part)),
@@ -42,13 +42,41 @@ describe('segment', () => {
       [2, 4],
       [3, 7],
       [5, 5],
+      [-2, 1],
+      [12, 11],
+      [10.5, 12],
       [40, 50],
       [18, 30],
+      [19, 20],
     ];
-    expect(normaliseSpans(spans, 20)).toEqual([
+    expect(normaliseSpans(spans, 'x'.repeat(20))).toEqual([
       { start: 2, end: 9 },
-      { start: 18, end: 20 },
+      { start: 19, end: 20 },
     ]);
+  });
+
+  test('drops a span that would split a character', () => {
+    const text = 'a \u{1f501} b';
+    expect(normaliseSpans([[0, 3]], text)).toEqual([]);
+    expect(normaliseSpans([[3, 6]], text)).toEqual([]);
+    expect(normaliseSpans([[2, 4]], text)).toEqual([{ start: 2, end: 4 }]);
+  });
+
+  test('looks at every token and match about once, however many there are on a line', () => {
+    let reads = 0;
+    const count = 4000;
+    const ranges = Array.from({ length: count }, (_, index) => ({
+      get start() {
+        reads += 1;
+        return index * 10;
+      },
+      end: index * 10 + 4,
+      kind: 'keyword' as const,
+    }));
+    const text = 'abcd efgh '.repeat(count);
+    const parts = segment(text, { start: 0, end: text.length }, ranges, ranges);
+    expect(parts).toHaveLength(2 * count);
+    expect(reads).toBeLessThan(40 * count);
   });
 });
 
@@ -84,7 +112,7 @@ test.each(CORPUS.map((entry) => [entry.key, entry] as const))(
   'every layer together gives back the text of %s',
   (_key, { marked, lang }) => {
     const { text, spans } = unmark(marked);
-    const matches = normaliseSpans(spans, text.length);
+    const matches = normaliseSpans(spans, text);
     const tokens = tokenize(text, lang);
     const lines = lineRanges(text).map((line) => segment(text, line, tokens, matches));
     const read = (line: ReturnType<typeof segment>) =>
@@ -98,24 +126,54 @@ test.each(CORPUS.map((entry) => [entry.key, entry] as const))(
   },
 );
 
-describe('excerptWindow', () => {
-  const lines = lineRanges(Array.from({ length: 20 }, () => 'word word').join('\n'));
+describe('excerptRange', () => {
+  const text = Array.from({ length: 20 }, () => 'word word').join('\n');
+  const lines = lineRanges(text);
   const match = (line: number) => [{ start: line * 10, end: line * 10 + 4 }];
 
   test.each([
-    ['no match: from the top', [], { from: 0, to: 6 }],
-    ['an early match: from the top', match(4), { from: 0, to: 6 }],
-    ['a late match: from the match', match(9), { from: 9, to: 15 }],
-    ['a match near the end: still six lines', match(18), { from: 14, to: 20 }],
-  ])('%s', (_name, matches, expected) => {
-    expect(excerptWindow(lines, matches, 6)).toEqual(expected);
+    ['no match: from the top', [], [0, 6]],
+    ['an early match: from the top', match(4), [0, 6]],
+    ['a late match: from the match', match(9), [9, 15]],
+    ['a match near the end: still six lines', match(18), [14, 20]],
+  ])('%s', (_name, matches, [from = 0, to = 0]) => {
+    expect(excerptRange(text, lines, matches, 6)).toEqual({ start: from * 10, end: to * 10 - 1 });
   });
 
   test('very long lines are cut earlier, but never above the match', () => {
-    const long = lineRanges(Array.from({ length: 6 }, () => 'x'.repeat(500)).join('\n'));
-    expect(excerptWindow(long, [], 6)).toEqual({ from: 0, to: 1 });
-    expect(excerptWindow(long, [{ start: 1600, end: 1605 }], 6)).toEqual({ from: 0, to: 4 });
+    const long = Array.from({ length: 6 }, () => 'x'.repeat(500)).join('\n');
+    const cut = (matches: { start: number; end: number }[]) =>
+      excerptRange(long, lineRanges(long), matches, 6);
+    expect(cut([])).toEqual({ start: 0, end: 500 });
+    expect(cut([{ start: 1600, end: 1605 }])).toEqual({ start: 1503, end: 2003 });
   });
+
+  test('one huge line is cut around its match, between characters', () => {
+    const huge = '\u{1f501}'.repeat(5000);
+    const cut = (start: number) =>
+      excerptRange(huge, lineRanges(huge), [{ start, end: start + 2 }], 6);
+    expect(cut(6000)).toEqual({ start: 5976, end: 6876 });
+    const { start, end } = excerptRange(`a${huge}`, [{ start: 0, end: 10001 }], [], 6);
+    expect([start, end]).toEqual([0, 899]);
+  });
+});
+
+test('a fenced block ends only at a fence of its own kind without more text', () => {
+  const text = ['~~~~', 'a', '~~~', '```', '~~~~ not yet', 'b', '~~~~', 'End'].join('\n');
+  const blocks = proseBlocks(text, lineRanges(text), true, []);
+  expect(blocks.map(({ kind, from, to }) => `${kind} ${from}-${to}`)).toEqual([
+    'preformatted 1-6',
+    'paragraph 7-8',
+  ]);
+});
+
+test('a fence line stays when it holds a match', () => {
+  const text = ['```golang', 'a', '```', '', '```', 'b', '```'].join('\n');
+  const blocks = proseBlocks(text, lineRanges(text), true, [{ start: 3, end: 9 }]);
+  expect(blocks.map(({ kind, from, to }) => `${kind} ${from}-${to}`)).toEqual([
+    'preformatted 0-2',
+    'preformatted 5-6',
+  ]);
 });
 
 test('prose blocks keep lists, tables and code apart and let paragraphs flow', () => {
@@ -135,7 +193,7 @@ test('prose blocks keep lists, tables and code apart and let paragraphs flow', (
     '```',
     'End',
   ].join('\n');
-  const blocks = proseBlocks(text, lineRanges(text), true);
+  const blocks = proseBlocks(text, lineRanges(text), true, []);
   expect(blocks.map(({ kind, from, to }) => `${kind} ${from}-${to}`)).toEqual([
     'heading 0-1',
     'paragraph 1-3',

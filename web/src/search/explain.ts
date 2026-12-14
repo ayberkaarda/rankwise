@@ -22,21 +22,25 @@ export type Scale =
  * result sets the scale.
  */
 export function scaleOf(response: SearchResponse): Scale {
-  const { mode, fusion, alpha, rrf_k: rrfK, results } = response;
-  if (mode !== 'hybrid') {
-    const max = Math.max(0, ...results.map((result) => result.score));
-    return { kind: 'single', side: mode, max, digits: 3 };
+  if (response.mode !== 'hybrid') {
+    const max = Math.max(0, ...response.results.map((result) => result.score));
+    return { kind: 'single', side: response.mode, max, digits: 3 };
   }
-  if (fusion === 'weighted') {
-    const vector = alpha ?? 0.5;
-    const weight = { keyword: 1 - vector, vector };
+  if (response.fusion === 'weighted') {
+    const weight = { keyword: 1 - response.alpha, vector: response.alpha };
     return { kind: 'weighted', weight, max: 1, slot: weight, digits: 3 };
   }
-  const k = rrfK ?? 60;
-  const best = 1 / (k + 1);
-  return { kind: 'rrf', rrfK: k, max: 2 * best, slot: { keyword: best, vector: best }, digits: 4 };
+  const best = 1 / (response.rrf_k + 1);
+  return {
+    kind: 'rrf',
+    rrfK: response.rrf_k,
+    max: 2 * best,
+    slot: { keyword: best, vector: best },
+    digits: 4,
+  };
 }
 
+/** What one side added to the fused score. A side that did not return the chunk added nothing. */
 export function contributionOf(explain: Explain, side: Side): number {
   return explain[side]?.contribution ?? 0;
 }
@@ -62,41 +66,42 @@ export interface Reason {
 /** Ranks this close count as agreement. */
 const CLOSE = 3;
 
-/** Why a fused result is where it is. The first rule that fits wins. */
-export function reasonFor(explain: Explain, candidates: number): Reason {
+/**
+ * Why a fused result is where it is, in words that the response proves: which side returned the chunk,
+ * at which rank, and how much each one added. Why a side left a chunk out is not known here. It can be
+ * the cut-off, a quoted phrase or an excluded word.
+ */
+export function reasonFor(explain: Explain): Reason {
   const { keyword, vector, matched_terms: terms } = explain;
   if (!keyword) {
     return {
       lead: 'Vector only.',
       detail:
         terms.length > 0
-          ? `It has query terms but fell outside the keyword top ${candidates}.`
-          : 'No query term appears in this chunk.',
+          ? 'Terms of the query match, but it is not among the keyword candidates.'
+          : 'No term of the query matches this chunk.',
     };
   }
   if (!vector) {
-    return {
-      lead: 'Keyword only.',
-      detail: `The words match, but the meaning fell outside the vector top ${candidates}.`,
-    };
+    return { lead: 'Keyword only.', detail: 'It is not among the vector candidates.' };
   }
-  const keywordPut = `put it ${ordinal(keyword.rank)}`;
-  const vectorPut = `put it ${ordinal(vector.rank)}`;
-  if (Math.abs(keyword.rank - vector.rank) <= CLOSE) {
-    return {
-      lead: 'Both sides agree.',
-      detail: `Keyword ${keywordPut}, vector ${ordinal(vector.rank)}.`,
-    };
-  }
-  return vector.rank < keyword.rank
-    ? {
-        lead: 'Vector pulled it up.',
-        detail: `Keyword alone ${keywordPut}, vector ${ordinal(vector.rank)}.`,
-      }
-    : {
-        lead: 'Keyword pulled it up.',
-        detail: `Vector alone ${vectorPut}, keyword ${ordinal(keyword.rank)}.`,
-      };
+  return {
+    lead: leadFor(
+      contributionOf(explain, 'keyword'),
+      contributionOf(explain, 'vector'),
+      Math.abs(keyword.rank - vector.rank) <= CLOSE,
+    ),
+    detail: `Keyword put it ${ordinal(keyword.rank)}, vector ${ordinal(vector.rank)}.`,
+  };
+}
+
+function leadFor(keyword: number, vector: number, close: boolean): string {
+  if (keyword === 0 && vector === 0) return 'Neither side added to the score.';
+  if (vector === 0) return 'Keyword gave the whole score.';
+  if (keyword === 0) return 'Vector gave the whole score.';
+  if (close) return 'Both sides agree.';
+  if (keyword === vector) return 'Both sides added the same.';
+  return keyword > vector ? 'Keyword added more.' : 'Vector added more.';
 }
 
 /** The sum behind a fused score, written out with the numbers of this result. */
