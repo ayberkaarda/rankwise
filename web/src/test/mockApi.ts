@@ -222,7 +222,7 @@ export class MockApi {
       return ok({ items: this.experiments.map(summarise) });
     }
     if (path === '/experiments' && method === 'POST') {
-      const id = `exp-new-${this.experiments.length}`;
+      const id = `7d1f4a60-0000-4000-9000-${String(this.experiments.length).padStart(12, '0')}`;
       const experiment = queued(id, JSON.parse(body ?? '') as NewExperiment);
       this.experiments = [experiment, ...this.experiments];
       return { status: 202, body: { id, status: 'queued' } };

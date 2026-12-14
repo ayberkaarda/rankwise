@@ -35,9 +35,13 @@ export function WinLossChart({ duels, a, b }: WinLossChartProps) {
 
   function move(event: KeyboardEvent) {
     const last = duels.length - 1;
+    const previous = Math.max(0, shown - 1);
+    const following = Math.min(last, shown + 1);
     const next = {
-      ArrowLeft: Math.max(0, shown - 1),
-      ArrowRight: Math.min(last, shown + 1),
+      ArrowLeft: previous,
+      ArrowUp: previous,
+      ArrowRight: following,
+      ArrowDown: following,
       Home: 0,
       End: last,
     }[event.key];
@@ -57,6 +61,7 @@ export function WinLossChart({ duels, a, b }: WinLossChartProps) {
         <div
           className={duels.length > 120 ? 'columns dense' : 'columns'}
           role="listbox"
+          aria-orientation="horizontal"
           tabIndex={0}
           aria-label={`Difference in nDCG@10 for each of ${duels.length} queries, the largest win of ${a.label} first`}
           aria-activedescendant={optionId(shown)}
@@ -119,7 +124,7 @@ export function WinLossChart({ duels, a, b }: WinLossChartProps) {
 }
 
 function TipRow({ of, variant, duel }: { of: MarkKind; variant: MeasuredVariant; duel: Duel }) {
-  const score = duel.query.by_variant[variant.label];
+  const score = duel.query.by_variant.get(variant.label);
   const rank = score?.first_relevant_rank ?? null;
   return (
     <p>
