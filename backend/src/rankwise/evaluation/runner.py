@@ -3,6 +3,9 @@
 All searches run one after another, so that variants never compete for the processor. Within a pass,
 each query goes through all variants before the next one, in an order that rotates. A disturbance of
 the machine therefore hits all variants alike, and none profits from always following another.
+
+A source that waits for its ingestion goes first. The run then drops what it has and starts over, so
+that no experiment mixes latencies from before and after the index grew.
 """
 
 import asyncio
@@ -31,7 +34,6 @@ from rankwise.evaluation.queue import (
     Plan,
     PlannedQuery,
     QueryResult,
-    SourceBusyError,
 )
 from rankwise.evaluation.variants import RESULTS, Variant
 from rankwise.ingest.pipeline import fingerprint
@@ -45,6 +47,10 @@ logger = logging.getLogger(__name__)
 TIMING_PASSES = 5
 _REPORT_SECONDS = 1.0
 _MAX_LISTED_KEYS = 20
+
+
+class _IngestionWaitingError(Exception):
+    """A source was submitted while the experiment was running."""
 
 
 class ExperimentRunner:
@@ -65,19 +71,19 @@ class ExperimentRunner:
         await run_job(
             self._queue,
             claim,
-            self._run_or_postpone,
+            self._measure_or_step_aside,
             activity="The experiment",
             limits=JobLimits(
                 self._settings.worker_lease_seconds, self._settings.job_timeout_seconds
             ),
         )
 
-    async def _run_or_postpone(self, claim: ExperimentClaim) -> None:
+    async def _measure_or_step_aside(self, claim: ExperimentClaim) -> None:
         try:
             await self._measure(claim)
-        except SourceBusyError:
-            logger.info("%s starts over, because its source was submitted again", claim.name)
-            await self._queue.postpone(claim)
+        except _IngestionWaitingError:
+            logger.info("%s steps aside for an ingestion and starts over later", claim.name)
+            await self._queue.step_aside(claim)
 
     async def _measure(self, claim: ExperimentClaim) -> None:
         plan = await self._queue.start(claim)
@@ -190,6 +196,8 @@ class _Progress:
         for search_ in _in_order(self._plan, number):
             if time.monotonic() - self._reported >= _REPORT_SECONDS:
                 await self.report()
+                if not self._claim.last_attempt and await self._queue.ingestion_is_waiting():
+                    raise _IngestionWaitingError
             yield search_
             self._done += 1
 

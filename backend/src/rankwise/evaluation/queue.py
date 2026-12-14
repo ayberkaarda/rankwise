@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from rankwise.db.models import (
@@ -42,10 +42,6 @@ class ExperimentError(JobError):
     """An expected failure of an experiment."""
 
 
-class SourceBusyError(Exception):
-    """The source was submitted again, so searches may find nothing until that run is over."""
-
-
 class EvalSetNotFoundError(LookupError):
     pass
 
@@ -59,11 +55,16 @@ class ExperimentClaim:
     job_id: uuid.UUID
     token: uuid.UUID
     name: str
+    # There will be no other, so this one must not be given up for an ingestion.
+    last_attempt: bool
 
 
 @dataclass(frozen=True, slots=True)
 class SourceState:
-    """The source as a run found it. `queued_at` changes whenever it is submitted again."""
+    """The stored content of the source as a run found it, whatever its latest ingestion is doing.
+
+    The fingerprint identifies the content, and `ingested_at` changes whenever the chunks do.
+    """
 
     id: uuid.UUID
     name: str
@@ -71,7 +72,6 @@ class SourceState:
     commit_sha: str | None
     fingerprint: str
     ingested_at: datetime | None
-    queued_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,7 +155,10 @@ class ExperimentQueue:
         self._table = JobTable(Experiment, lease_seconds, max_attempts)
 
     async def claim(self) -> ExperimentClaim | None:
-        """Take the oldest experiment whose source is not waiting for an ingestion."""
+        """Take the oldest experiment whose source is not waiting for an ingestion.
+
+        Its chunks could be searched, but the ingestion may be about to replace them.
+        """
         token = uuid.uuid4()
         source_is_settled = Experiment.eval_set_id.in_(
             select(EvalSet.id)
@@ -167,12 +170,15 @@ class ExperimentQueue:
             row = await self._table.claim(
                 session,
                 token,
-                (Experiment.id, Experiment.name),
+                (Experiment.id, Experiment.name, Experiment.attempts),
                 eligible=source_is_settled,
                 progress_done=0,
                 progress_total=0,
             )
-        return None if row is None else ExperimentClaim(row.id, token, row.name)
+        if row is None:
+            return None
+        last_attempt = row.attempts >= self._table.max_attempts
+        return ExperimentClaim(row.id, token, row.name, last_attempt)
 
     async def start(self, claim: ExperimentClaim) -> Plan:
         """Read what has to be measured, and pin the content of the source.
@@ -240,7 +246,7 @@ class ExperimentQueue:
                 claim_token=None,
                 lease_expires_at=None,
             )
-            # Locks the source, so that it cannot be submitted again before the results are in.
+            # Locks the source, so that its chunks cannot be replaced before the results are in.
             await _check_source(session, plan.source, lock=True)
             await session.execute(
                 insert(ExperimentQueryResult),
@@ -263,29 +269,23 @@ class ExperimentQueue:
         async with self._session_factory.begin() as session:
             await self._table.release(session, claim, progress_done=0, progress_total=0)
 
-    async def postpone(self, claim: ExperimentClaim) -> None:
-        """Start over once the source is settled. Unlike a shutdown, this counts as an attempt."""
+    async def ingestion_is_waiting(self) -> bool:
+        async with self._session_factory() as session:
+            waiting = select(Source.id).where(Source.status == SourceStatus.QUEUED).exists()
+            return bool(await session.scalar(select(waiting)))
+
+    async def step_aside(self, claim: ExperimentClaim) -> None:
+        """Wait in the queue again. This counts as an attempt, so that it cannot go on for ever."""
         async with self._session_factory.begin() as session:
-            ended = await session.scalar(
-                update(Experiment)
-                .where(
-                    Experiment.id == claim.job_id,
-                    Experiment.claim_token == claim.token,
-                    Experiment.attempts >= self._table.max_attempts,
-                )
-                .values(_failure(_INTERRUPTED))
-                .returning(Experiment.id)
+            await self._table.update(
+                session,
+                claim,
+                status=ExperimentStatus.QUEUED,
+                progress_done=0,
+                progress_total=0,
+                claim_token=None,
+                lease_expires_at=None,
             )
-            if ended is None:
-                await self._table.update(
-                    session,
-                    claim,
-                    status=ExperimentStatus.QUEUED,
-                    progress_done=0,
-                    progress_total=0,
-                    claim_token=None,
-                    lease_expires_at=None,
-                )
 
 
 def _failure(message: str) -> dict[str, Any]:
@@ -298,15 +298,10 @@ def _failure(message: str) -> dict[str, Any]:
 
 
 def _source_state(source: Source, pinned: str | None) -> SourceState:
-    if source.status in _SOURCE_UNFINISHED:
-        raise SourceBusyError
-    if source.status is SourceStatus.FAILED:
-        raise ExperimentError(
-            f"The source {source.name!r} could not be ingested, so there is nothing to search"
-        )
     if source.fingerprint is None:
         raise ExperimentError(
-            f"The source {source.name!r} is incomplete. Submit it again before measuring"
+            f"The source {source.name!r} is not completely ingested. "
+            "Submit it again before measuring"
         )
     if pinned is not None and pinned != source.fingerprint:
         raise ExperimentError(_changed(source.name))
@@ -317,21 +312,14 @@ def _source_state(source: Source, pinned: str | None) -> SourceState:
         commit_sha=source.commit_sha,
         fingerprint=source.fingerprint,
         ingested_at=source.ingested_at,
-        queued_at=source.queued_at,
     )
 
 
 async def _check_source(session: AsyncSession, source: SourceState, *, lock: bool = False) -> None:
-    statement = select(Source.status, Source.fingerprint, Source.queued_at).where(
-        Source.id == source.id
-    )
+    statement = select(Source.fingerprint, Source.ingested_at).where(Source.id == source.id)
     row = (await session.execute(statement.with_for_update(read=True) if lock else statement)).one()
-    if row.fingerprint != source.fingerprint:
+    if (row.fingerprint, row.ingested_at) != (source.fingerprint, source.ingested_at):
         raise ExperimentError(_changed(source.name))
-    # Submitting a source takes it out of the search until the worker has looked at it, even if it
-    # did not change. The time tells, also when that is already over.
-    if row.status is not SourceStatus.READY or row.queued_at != source.queued_at:
-        raise SourceBusyError
 
 
 def _changed(source_name: str) -> str:
