@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import make_url
 
@@ -14,7 +14,10 @@ MAX_RESULTS = 50
 class Settings(BaseSettings):
     """Runtime configuration, read from `RANKWISE_*` environment variables."""
 
-    model_config = SettingsConfigDict(env_prefix="RANKWISE_", extra="ignore")
+    # Messages about wrong values would otherwise repeat them, and some are secrets.
+    model_config = SettingsConfigDict(
+        env_prefix="RANKWISE_", extra="ignore", hide_input_in_errors=True
+    )
 
     # Without a password, which is different in every installation.
     database_url: str = "postgresql+psycopg://rankwise_owner@127.0.0.1:55480/rankwise"
@@ -24,6 +27,13 @@ class Settings(BaseSettings):
     health_timeout_seconds: float = Field(default=3.0, gt=0)
     log_level: str = "INFO"
     allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1", "[::1]")
+
+    # What every client of the API has to know. The API refuses to start without it, the worker and
+    # the other commands do not need it. The file counts if the variable is missing or empty.
+    access_token: SecretStr | None = None
+    access_token_file: Path | None = None
+    # For a proxy that ends TLS and does not send X-Forwarded-Proto.
+    session_cookie_secure: bool = False
 
     # Prose chunking. Changing either value re-chunks a source the next time it is ingested.
     chunk_max_chars: int = Field(default=1800, ge=200)
@@ -75,6 +85,15 @@ class Settings(BaseSettings):
             password = self.database_password_file.read_text(encoding="utf-8").strip()
             url = make_url(self.database_url).set(password=password)
             self.database_url = url.render_as_string(hide_password=False)
+        return self
+
+    @model_validator(mode="after")
+    def _read_access_token(self) -> Self:
+        if self.access_token is not None and not self.access_token.get_secret_value():
+            self.access_token = None
+        if self.access_token is None and self.access_token_file is not None:
+            content = self.access_token_file.read_text(encoding="utf-8")
+            self.access_token = SecretStr(content.strip())
         return self
 
     @model_validator(mode="after")

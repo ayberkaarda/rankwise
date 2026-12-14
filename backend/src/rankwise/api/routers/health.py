@@ -39,7 +39,11 @@ async def _check_database(engine: AsyncEngine, timeout_seconds: float) -> Status
     return "ok"
 
 
-@router.get("/health", responses={HTTPStatus.SERVICE_UNAVAILABLE.value: {"model": Health}})
+@router.get(
+    "/health",
+    responses={HTTPStatus.SERVICE_UNAVAILABLE.value: {"model": Health}},
+    openapi_extra={"security": []},
+)
 async def get_health(request: Request, response: Response) -> Health:
     """Report readiness: 200 when every dependency works, 503 with the same body otherwise."""
     state = request.app.state
