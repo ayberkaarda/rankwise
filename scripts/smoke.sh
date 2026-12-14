@@ -44,15 +44,11 @@ check_health() {
 fetch() { curl --silent --show-error --fail --max-time 10 "$1"; }
 
 token="${RANKWISE_ACCESS_TOKEN:-}"
-[[ -n "$token" ]] || token="$(docker compose run --rm -T roles access-token 2>/dev/null)" ||
+[[ -n "$token" ]] || token="$(docker compose exec -T db access-token </dev/null 2>/dev/null)" ||
   fail "there is no access token, set RANKWISE_ACCESS_TOKEN"
-# For a string in JSON or in a configuration of curl.
-quoted_token="${token//\\/\\\\}"
-quoted_token="\"${quoted_token//\"/\\\"}\""
-
 # Calls curl with the access token. It comes on standard input, because every user of the machine can
 # read the arguments of a command.
-with_token() { curl --silent --max-time 10 --config - "$@" <<<"oauth2-bearer = $quoted_token"; }
+with_token() { curl --silent --max-time 10 --config - "$@" <<<"oauth2-bearer = $token"; }
 
 # Like fetch, for the API.
 ask() { with_token --show-error --fail "$1"; }
@@ -266,11 +262,19 @@ check_sign_in() {
     [[ "$answer" == '{"error":{"code":"unauthenticated"'*' 401' ]] ||
       fail "a request without credentials is not refused: ${answer##* }"
   done
-  [[ "$(status_of --header 'Content-Type: application/json' --data '{"token":"wrong"}' "$web_url/api/session")" == 401 ]] ||
-    fail "a wrong token is not refused"
+  # 429 if somebody else has just sent ten wrong ones.
+  answer="$(curl --silent --max-time 10 --dump-header - --header 'Content-Type: application/json' \
+    --data '{"token":"wrong"}' "$web_url/api/session")"
+  case "$answer" in
+    HTTP/1.[01]\ 401\ *'{"error":{"code":"invalid_token"'*) ;;
+    HTTP/1.[01]\ 429\ *'{"error":{"code":"too_many_attempts"'*)
+      grep -qiE '^retry-after: [1-9]' <<<"$answer" || fail "a wrong token is not refused as documented"
+      ;;
+    *) fail "a wrong token is not refused" ;;
+  esac
 
   answer="$(curl --silent --show-error --fail --max-time 10 --dump-header - --output /dev/null \
-    --header 'Content-Type: application/json' --data @- "$web_url/api/session" <<<"{\"token\":$quoted_token}")" ||
+    --header 'Content-Type: application/json' --data @- "$web_url/api/session" <<<"{\"token\":\"$token\"}")" ||
     fail "signing in failed"
   session="$(sed -nE 's/^set-cookie: rankwise_session=([^;]+);.*/\1/Ip' <<<"$answer")"
   ((${#session} >= 32)) || fail "signing in sets no session"

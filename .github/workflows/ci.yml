@@ -116,6 +116,8 @@ jobs:
         run: bash deploy/test-web.sh
       - name: Build the small images
         run: docker compose build db otel-collector
+      - name: Check the command for the access token
+        run: bash deploy/test-access-token.sh
       - name: Start the stack
         run: docker compose up --detach --no-build --wait --wait-timeout 180
       - name: Smoke test
@@ -124,6 +126,8 @@ jobs:
         run: bash scripts/check-isolation.sh
       - name: Refuse unknown host names
         run: sh deploy/gateway/test-hosts.sh
+      - name: Change the access token
+        run: bash scripts/check-rotation.sh
       - name: Show container logs
         if: failure()
         run: |
