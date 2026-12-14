@@ -1,0 +1,67 @@
+name: rankwise
+
+x-database-url: &database-url postgresql+psycopg://rankwise:rankwise@db:5432/rankwise
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    user: postgres
+    environment:
+      POSTGRES_USER: rankwise
+      # A local demo password: the port is published on the loopback interface only.
+      POSTGRES_PASSWORD: rankwise
+      POSTGRES_DB: rankwise
+    ports:
+      - "127.0.0.1:55480:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP, because the temporary server of the first start listens on the socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "rankwise", "-d", "rankwise"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+      start_interval: 1s
+
+  migrate:
+    # Built by the api service. Building it here too would export the same tag twice.
+    image: rankwise-api
+    pull_policy: never
+    command: ["alembic", "upgrade", "head"]
+    healthcheck:
+      disable: true
+    environment:
+      RANKWISE_DATABASE_URL: *database-url
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    image: rankwise-api
+    build:
+      context: ..
+      dockerfile: deploy/backend.Dockerfile
+    environment:
+      RANKWISE_DATABASE_URL: *database-url
+    ports:
+      - "127.0.0.1:8480:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    image: rankwise-web
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    ports:
+      - "127.0.0.1:5480:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  db-data:

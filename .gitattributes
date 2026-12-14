@@ -1,2 +1,8 @@
-# Auto detect text files and perform LF normalization
-* text=auto
+# LF everywhere, so formatters, shell scripts and image builds behave the same on every OS.
+* text=auto eol=lf
+*.sh text eol=lf
+
+*.png binary
+*.gif binary
+*.pdf binary
+*.woff2 binary
