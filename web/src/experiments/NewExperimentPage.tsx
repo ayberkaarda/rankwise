@@ -2,9 +2,9 @@ import '../styles/data.css';
 import '../styles/experiments.css';
 
 import { type SyntheticEvent, useEffect, useRef, useState } from 'react';
-import { Link, useLocation } from 'wouter';
+import { Link } from 'wouter';
 
-import { listEvalSets, startExperiment, startProblem } from '../api/client';
+import { listEvalSets, startProblem } from '../api/client';
 import type { EvalSetSummary } from '../api/schemas';
 import { ErrorPanel } from '../components/ErrorPanel';
 import { Icon } from '../components/Icon';
@@ -21,6 +21,7 @@ import {
   toVariants,
   type VariantDraft,
 } from './draft';
+import { useStartExperiment } from './useStartExperiment';
 
 /** Only for another try after a failure. The list itself does not change while the form is open. */
 const POLL_MS = 3000;
@@ -63,30 +64,42 @@ export function NewExperimentPage() {
           <p className="mono small">rankwise load-golden FILE --source NAME</p>
         </div>
       )}
-      {evalSets && evalSets.length > 0 && <ExperimentForm evalSets={evalSets} />}
+      {evalSets && evalSets.length > 0 && <ExperimentForm evalSets={evalSets} onStale={retry} />}
     </div>
   );
 }
 
-function ExperimentForm({ evalSets }: { evalSets: readonly EvalSetSummary[] }) {
-  const [, navigate] = useLocation();
+interface ExperimentFormProps {
+  evalSets: readonly EvalSetSummary[];
+  /** The server no longer takes a set from this list. */
+  onStale: () => void;
+}
+
+function ExperimentForm({ evalSets, onStale }: ExperimentFormProps) {
+  const { busy, error, start } = useStartExperiment();
   const form = useRef<HTMLFormElement>(null);
   const [name, setName] = useState('');
   const [evalSetId, setEvalSetId] = useState(evalSets[0]?.id ?? '');
   const [variants, setVariants] = useState(FIRST_VARIANTS);
   const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
   const [submitted, setSubmitted] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [replaced, setReplaced] = useState<string | null>(null);
 
   const problems = problemsOf(name, variants);
+  if (!evalSetId) {
+    problems.set(
+      'eval-set',
+      'A newer version of this query set was loaded. Choose it, then run again.',
+    );
+  }
   // A field is judged once it was left, and all of them once the form was sent.
   const problemOf = (id: string) => (submitted || left.has(id) ? (problems.get(id) ?? null) : null);
   const leave = (id: string) => {
     setLeft((previous) => new Set(previous).add(id));
   };
 
-  const queries = evalSets.find(({ id }) => id === evalSetId)?.query_count ?? 0;
+  const current = evalSets.filter(({ id }) => id !== replaced);
+  const queries = current.find(({ id }) => id === evalSetId)?.query_count ?? 0;
 
   async function submit(event: SyntheticEvent) {
     event.preventDefault();
@@ -97,18 +110,17 @@ function ExperimentForm({ evalSets }: { evalSets: readonly EvalSetSummary[] }) {
       form.current?.querySelector<HTMLElement>(`#${first}`)?.focus();
       return;
     }
-    setBusy(true);
-    setFailure(null);
-    try {
-      const id = await startExperiment({
-        name: name.trim(),
-        eval_set_id: evalSetId,
-        variants: toVariants(variants),
-      });
-      navigate(`/experiments/${encodeURIComponent(id)}`);
-    } catch (error) {
-      setFailure(startProblem(error));
-      setBusy(false);
+    const refused = await start({
+      name: name.trim(),
+      eval_set_id: evalSetId,
+      variants: toVariants(variants),
+    });
+    if (refused?.status === 409) {
+      // Everything else in the form is still good. Only the set has to be chosen again.
+      setReplaced(evalSetId);
+      setEvalSetId('');
+      onStale();
+      form.current?.querySelector<HTMLElement>('#eval-set')?.focus();
     }
   }
 
@@ -166,16 +178,20 @@ function ExperimentForm({ evalSets }: { evalSets: readonly EvalSetSummary[] }) {
             className="select"
             id="eval-set"
             value={evalSetId}
+            aria-invalid={problemOf('eval-set') !== null}
+            aria-describedby={problemOf('eval-set') ? 'eval-set-problem' : undefined}
             onChange={(event) => {
               setEvalSetId(event.target.value);
             }}
           >
-            {evalSets.map(({ id, name: setName, query_count: count }) => (
+            {!evalSetId && <option value="">Choose a query set</option>}
+            {current.map(({ id, name: setName, query_count: count }) => (
               <option key={id} value={id}>
                 {setName}, {plural(count, 'query', 'queries')}
               </option>
             ))}
           </select>
+          <Problem id="eval-set-problem" message={problemOf('eval-set')} />
         </div>
       </div>
       <section aria-labelledby="variants-title">
@@ -222,7 +238,7 @@ function ExperimentForm({ evalSets }: { evalSets: readonly EvalSetSummary[] }) {
           </button>
         </p>
       </section>
-      <Problem id="failure" message={failure} />
+      <Problem id="failure" message={error && evalSetId ? startProblem(error) : null} />
       <div className="send">
         <button className="btn pri" type="submit" aria-disabled={busy}>
           {busy ? 'Starting' : 'Run experiment'}

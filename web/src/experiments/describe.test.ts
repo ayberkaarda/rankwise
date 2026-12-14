@@ -82,6 +82,37 @@ describe('the verdict', () => {
     expect(text).toBe('Vector and RRF share the highest nDCG@10, 0.700.');
   });
 
+  test('each of several leaders is judged by its own interval', () => {
+    const a = variant('A', 0.78, [0.02, 0.14]);
+    const b = variant('B', 0.78, [-0.01, 0.2]);
+    const expected =
+      'A and B share the highest nDCG@10, 0.780. ' +
+      'A is better than Vector, the best single mode: the difference is +0.080, with a 95% interval from +0.020 to +0.140. ' +
+      'For B, these 53 queries do not show that: its interval runs from −0.010 to +0.200. ' +
+      'The p95 of A is 7.8 ms and of B 7.8 ms, against 7 ms for Vector.';
+    expect(read([vector, a, b])).toBe(expected);
+    const turned = read([b, vector, a]);
+    expect(turned).toContain('A is better than Vector');
+    expect(turned).toContain('For B, these 53 queries do not show that');
+    expect(turned).not.toMatch(/B is better/);
+  });
+
+  test('one query gives a difference but no finding', () => {
+    expect(read([vector, variant('A', 1, [0.3, 0.3])], 1)).toBe(
+      'A has the highest nDCG@10, 1.000. The observed difference to Vector, the best single mode, is +0.300, ' +
+        'but one query cannot show whether it would hold for others. Its p95 is 10 ms, against 7 ms for Vector.',
+    );
+    expect(read([vector, variant('A', 0.4, [-0.3, -0.3])], 1)).toBe(
+      'Vector has the highest nDCG@10, 0.700. For A, one query cannot show whether the difference would hold for others.',
+    );
+  });
+
+  test('the same difference for every query has no interval either', () => {
+    expect(read([vector, variant('A', 1, [0.3, 0.3])])).toContain(
+      'but it is the same for every query, so there is no interval to judge it by.',
+    );
+  });
+
   test('claims nothing without a single mode or a second variant', () => {
     expect(read([variant('A', 0.6), variant('B', 0.5)])).toBe(
       'A has the highest nDCG@10, 0.600. Without a keyword or vector variant to compare with, no difference was tested.',

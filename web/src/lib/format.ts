@@ -18,6 +18,11 @@ export function percent(share: number): string {
   return `${(Math.min(Math.max(share, 0), 1) * 100).toFixed(2)}%`;
 }
 
+/** A share from 0 to 1 for a label, with decimals only where a whole number would hide something. */
+export function sharePercent(share: number): string {
+  return `${Number((share * 100).toFixed(2))}%`;
+}
+
 const LANGUAGES: Record<string, string> = {
   python: 'Python',
   typescript: 'TypeScript',

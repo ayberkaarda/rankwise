@@ -2,6 +2,7 @@
 
 import asyncio
 import uuid
+import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
@@ -22,6 +23,7 @@ from rankwise.db.session import create_engine
 from rankwise.evaluation import runner as runner_module
 from rankwise.evaluation.golden import GoldenQuery, GoldenSet
 from rankwise.evaluation.provenance import describe_run
+from rankwise.evaluation.schedule import variant_order
 from rankwise.evaluation.variants import DEFAULT_VARIANTS
 from rankwise.ingest.pipeline import Pipeline, fingerprint
 from rankwise.ingest.queue import JobQueue, submit_document
@@ -153,22 +155,54 @@ async def test_a_run_records_what_it_depends_on(lab: Lab) -> None:
     assert provenance["machine"]["cpu"]
 
 
-async def test_variants_take_turns_at_going_first(
+async def test_every_timing_pass_follows_the_balanced_schedule(
     lab: Lab, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    modes: list[SearchMode] = []
+    seen: list[tuple[str, SearchMode, float]] = []
 
     async def recording(*args: Any, **kwargs: Any) -> SearchResponse:
-        modes.append(args[3].mode)
+        seen.append((args[2], args[3].mode, args[3].alpha))
         return await search(*args, **kwargs)
 
     monkeypatch.setattr(runner_module, "search", recording)
-    await lab.submit(DEFAULT_VARIANTS[:2])
+    await lab.submit()
     await lab.work()
 
-    assert len(modes) == 2 * len(GOLDEN.queries) * (1 + runner_module.TIMING_PASSES)
-    assert modes.count(SearchMode.KEYWORD) == modes.count(SearchMode.VECTOR)
-    assert modes[::2].count(SearchMode.KEYWORD) == modes[1::2].count(SearchMode.KEYWORD)
+    expected = [
+        (query.query, DEFAULT_VARIANTS[v].mode, DEFAULT_VARIANTS[v].alpha or 0.5)
+        for number in range(1 + runner_module.TIMING_PASSES)
+        for index, query in enumerate(GOLDEN.queries)
+        for v in variant_order(
+            len(DEFAULT_VARIANTS),
+            query=index,
+            number=number,
+            passes=runner_module.TIMING_PASSES,
+        )
+    ]
+    assert seen == expected
+
+
+async def test_a_run_does_not_keep_what_the_searches_returned(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With 1,000 queries and 12 variants, the texts of all results would not fit in memory."""
+    returned: list[weakref.ref[SearchResponse]] = []
+    most = 0
+
+    async def watched(*args: Any, **kwargs: Any) -> SearchResponse:
+        nonlocal most
+        most = max(most, sum(reference() is not None for reference in returned))
+        response = await search(*args, **kwargs)
+        returned.append(weakref.ref(response))
+        return response
+
+    monkeypatch.setattr(runner_module, "search", watched)
+    experiment_id = await lab.submit()
+    await lab.work()
+
+    assert (await lab.experiment(experiment_id)).status is ExperimentStatus.DONE
+    assert len(returned) == ALL_SEARCHES
+    assert most <= 2
 
 
 async def test_searches_stay_inside_the_source_of_the_set(database_url: str) -> None:

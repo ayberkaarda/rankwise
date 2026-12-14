@@ -1,10 +1,10 @@
 import '../styles/data.css';
 import '../styles/experiments.css';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useLocation } from 'wouter';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { Link } from 'wouter';
 
-import { getExperiment, startExperiment, startProblem } from '../api/client';
+import { getExperiment, startProblem } from '../api/client';
 import type { Experiment } from '../api/schemas';
 import { ErrorPanel } from '../components/ErrorPanel';
 import { Mark } from '../components/Mark';
@@ -15,9 +15,9 @@ import { useDelayed } from '../lib/useDelayed';
 import { usePolled } from '../lib/usePolled';
 import {
   baselineOf,
-  byQuality,
-  defaultPair,
+  comparedPair,
   duels as duelsOf,
+  findingOf,
   type MeasuredVariant,
   measuredVariants,
   seriesPair,
@@ -25,14 +25,42 @@ import {
 } from './analysis';
 import { startedText, verdictFor } from './describe';
 import { QueryTable } from './QueryTable';
+import { useStartExperiment } from './useStartExperiment';
 import { CategoryTable, IntervalTable, MetricsTable } from './VariantTables';
+import { returnToPlace, useView } from './view';
 import { WinLossChart } from './WinLossChart';
 
 const POLL_MS = 2000;
 
 const isActive = ({ status }: Experiment) => status === 'queued' || status === 'running';
 
+/** Every experiment has an id of this form, so nothing else needs to be asked for. */
+const ID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
+
 export function ExperimentPage({ id }: { id: string }) {
+  return (
+    <div className="wrap page experiment" id="results" tabIndex={-1}>
+      <Link className="small" href="/experiments">
+        All experiments
+      </Link>
+      {ID.test(id) ? <LoadedExperiment id={id} /> : <Missing />}
+    </div>
+  );
+}
+
+function Missing() {
+  useEffect(() => {
+    document.title = 'Experiment - Rankwise';
+  }, []);
+  return (
+    <div className="say after">
+      <h1>There is no such experiment</h1>
+      <p>It may have been deleted, or the address is mistyped.</p>
+    </div>
+  );
+}
+
+function LoadedExperiment({ id }: { id: string }) {
   const load = useCallback((signal: AbortSignal) => getExperiment(id, signal), [id]);
   const { value: experiment, error, retry } = usePolled(POLL_MS, load, isActive);
   const slow = useDelayed(experiment === null && error === null);
@@ -41,56 +69,52 @@ export function ExperimentPage({ id }: { id: string }) {
     document.title = `${experiment?.name ?? 'Experiment'} - Rankwise`;
   }, [experiment?.name]);
 
-  return (
-    <div className="wrap page experiment" id="results" tabIndex={-1}>
-      <Link className="small" href="/experiments">
-        All experiments
-      </Link>
-      {experiment && <ExperimentView experiment={experiment} />}
-      {!experiment && slow && (
-        <p className="after" role="status">
-          Loading the experiment
-        </p>
-      )}
-      {!experiment && error && (
-        <LoadError missing={error.status === 404} onRetry={retry} error={error} />
-      )}
-    </div>
-  );
-}
+  if (!experiment && error?.status === 404) return <Missing />;
 
-function LoadError({
-  missing,
-  error,
-  onRetry,
-}: {
-  missing: boolean;
-  error: { message: string; code: string };
-  onRetry: () => void;
-}) {
-  if (missing) {
-    return (
-      <div className="say after">
-        <h1>There is no such experiment</h1>
-        <p>It may have been deleted, or the address is mistyped.</p>
-      </div>
-    );
-  }
-  return (
+  const problem = error && (
     <div className="after">
-      <h1 className="vh">Experiment</h1>
-      <ErrorPanel title="The experiment did not load" message={error.message} code={error.code}>
-        <button className="btn pri" type="button" onClick={onRetry}>
+      <ErrorPanel
+        title={experiment ? 'This page is not up to date' : 'The experiment did not load'}
+        message={error.message}
+        code={error.code}
+      >
+        <button className="btn pri" type="button" onClick={retry}>
           Try again
         </button>
       </ErrorPanel>
     </div>
   );
+  if (experiment) return <ExperimentView experiment={experiment} problem={problem} />;
+  return (
+    <>
+      {problem && <h1 className="vh">Experiment</h1>}
+      {problem}
+      {slow && (
+        <p className="after" role="status">
+          Loading the experiment
+        </p>
+      )}
+    </>
+  );
 }
 
-function ExperimentView({ experiment }: { experiment: Experiment }) {
+interface ExperimentViewProps {
+  experiment: Experiment;
+  /** Says that the last refresh failed, above the state that is known. */
+  problem: ReactNode;
+}
+
+function ExperimentView({ experiment, problem }: ExperimentViewProps) {
   const { name, status, eval_set: evalSet, created_at: createdAt } = experiment;
-  const again = useRunAgain(experiment);
+  const { busy, error, start } = useStartExperiment();
+  const replaced = error?.status === 409;
+  const runAgain = () => {
+    void start({
+      name,
+      eval_set_id: evalSet.id,
+      variants: experiment.variants.map(({ label, config }) => ({ label, ...config })),
+    });
+  };
 
   return (
     <>
@@ -108,19 +132,27 @@ function ExperimentView({ experiment }: { experiment: Experiment }) {
           </div>
         </div>
         {status === 'done' && (
-          <button className="btn" type="button" aria-disabled={again.busy} onClick={again.run}>
+          <button className="btn" type="button" aria-disabled={busy} onClick={runAgain}>
             Run again
           </button>
         )}
       </div>
-      <Problem id="again-problem" message={again.problem} />
+      <Problem
+        id="again-problem"
+        message={
+          replaced
+            ? 'This query set was replaced by a newer version. Start a new experiment to use it.'
+            : error && startProblem(error)
+        }
+      />
+      {problem}
       {isActive(experiment) && <Progress experiment={experiment} />}
       {status === 'failed' && (
         <ErrorPanel
           title={`${name} stopped`}
           message={experiment.error ?? 'The server did not say why.'}
         >
-          <button className="btn pri" type="button" aria-disabled={again.busy} onClick={again.run}>
+          <button className="btn pri" type="button" aria-disabled={busy} onClick={runAgain}>
             Run again
           </button>
         </ErrorPanel>
@@ -128,37 +160,6 @@ function ExperimentView({ experiment }: { experiment: Experiment }) {
       {status === 'done' && <Results experiment={experiment} />}
     </>
   );
-}
-
-/** Starts a new experiment with the same queries and variants, and opens it. */
-function useRunAgain({ name, eval_set: evalSet, variants }: Experiment) {
-  const [, navigate] = useLocation();
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-
-  async function start() {
-    setBusy(true);
-    setProblem(null);
-    try {
-      const id = await startExperiment({
-        name,
-        eval_set_id: evalSet.id,
-        variants: variants.map(({ label, config }) => ({ label, ...config })),
-      });
-      navigate(`/experiments/${encodeURIComponent(id)}`);
-    } catch (error) {
-      setProblem(startProblem(error));
-      setBusy(false);
-    }
-  }
-
-  return {
-    busy,
-    problem,
-    run: () => {
-      if (!busy) void start();
-    },
-  };
 }
 
 function Progress({ experiment }: { experiment: Experiment }) {
@@ -200,11 +201,18 @@ function Results({ experiment }: { experiment: Experiment }) {
   const { per_query: queries, by_category: categories, eval_set: evalSet } = experiment;
   const baseline = baselineOf(variants);
   const { lead, rest } = verdictFor(variants, queries.length);
+  const tested = variants.some(
+    ({ comparison }) => comparison && findingOf(comparison, queries.length) !== 'observed',
+  );
+  const page = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    returnToPlace(page.current);
+  }, []);
   const sizes = categories.map(({ query_count: count }) => count);
   const [smallest, biggest] = [Math.min(...sizes), Math.max(...sizes)];
 
   return (
-    <>
+    <div ref={page}>
       <p className="verdict">
         <b>{lead}</b> {rest}
       </p>
@@ -212,15 +220,17 @@ function Results({ experiment }: { experiment: Experiment }) {
         <section aria-labelledby="interval-title">
           <h2 id="interval-title">Is the difference real?</h2>
           <p className="lede small">
-            Each line is the 95% interval, the range of differences to {baseline.label} in mean
-            nDCG@10 that fits these {plural(queries.length, 'query', 'queries')}, and where it
-            crosses zero the queries do not show which of the two is better.
+            {tested
+              ? `Each line is the 95% interval, the range of differences to ${baseline.label} in mean nDCG@10 that fits these ${plural(queries.length, 'query', 'queries')}, and where it crosses zero the queries do not show which of the two is better.`
+              : `The table shows the observed differences to ${baseline.label} in nDCG@10. They have no interval, so it is not known whether they would hold for others.`}
           </p>
-          <IntervalTable variants={variants} />
-          <p className="small dim after">
-            Each interval stands alone and is not adjusted for comparing several variants, so the
-            more variants there are, the likelier one of them looks different by chance.
-          </p>
+          <IntervalTable variants={variants} queryCount={queries.length} />
+          {tested && (
+            <p className="small dim after">
+              Each interval stands alone and is not adjusted for comparing several variants, so the
+              more variants there are, the likelier one of them looks different by chance.
+            </p>
+          )}
         </section>
       )}
       <section aria-labelledby="metrics-title">
@@ -247,7 +257,7 @@ function Results({ experiment }: { experiment: Experiment }) {
         </section>
       )}
       <QueryByQuery variants={variants} queries={queries} evalSet={evalSet} />
-    </>
+    </div>
   );
 }
 
@@ -258,11 +268,8 @@ interface QueryByQueryProps {
 }
 
 function QueryByQuery({ variants, queries, evalSet }: QueryByQueryProps) {
-  const pair = defaultPair(variants);
-  const [labelA, setLabelA] = useState(pair?.[0].label ?? '');
-  const [labelB, setLabelB] = useState(pair?.[1].label ?? '');
-  const a = variants.find(({ label }) => label === labelA) ?? byQuality(variants)[0];
-  const b = variants.find(({ label }) => label === labelB);
+  const [view, setView] = useView();
+  const [a, b] = comparedPair(variants, view.compare, view.with);
   const duels = useMemo(
     () => (a ? duelsOf(queries, a.label, b?.label ?? a.label) : []),
     [queries, a, b],
@@ -288,14 +295,18 @@ function QueryByQuery({ variants, queries, evalSet }: QueryByQueryProps) {
               label="Compare"
               value={a.label}
               options={variants.filter((variant) => variant !== b)}
-              onChange={setLabelA}
+              onChange={(label) => {
+                setView({ compare: label, with: b.label });
+              }}
             />
             <VariantSelect
               id="compare-b"
               label="With"
               value={b.label}
               options={variants.filter((variant) => variant !== a)}
-              onChange={setLabelB}
+              onChange={(label) => {
+                setView({ compare: a.label, with: label });
+              }}
             />
             <ul className="tally">
               <li>
@@ -322,7 +333,14 @@ function QueryByQuery({ variants, queries, evalSet }: QueryByQueryProps) {
           Search, in {evalSet.source_name} and with the mode, fusion and balance of that variant.
           The query itself opens as {a.label}. Search uses its own RRF k, candidates and ef_search.
         </p>
-        <QueryTable variants={variants} duels={duels} compared={a} evalSet={evalSet} />
+        <QueryTable
+          variants={variants}
+          duels={duels}
+          compared={a}
+          evalSet={evalSet}
+          view={view}
+          onView={setView}
+        />
       </section>
     </>
   );

@@ -326,7 +326,11 @@ class ExperimentComparison(Base):
 
     __tablename__ = "experiment_comparison"
     __table_args__ = (
-        CheckConstraint("ci_low <= ci_high", name="interval"),
+        CheckConstraint(
+            "num_nulls(ci_low, ci_high) = 2 "
+            "OR num_nulls(ci_low, ci_high) = 0 AND ci_low <= ci_high",
+            name="interval",
+        ),
         CheckConstraint("variant_label <> baseline_label", name="baseline"),
     )
 
@@ -336,8 +340,9 @@ class ExperimentComparison(Base):
     variant_label: Mapped[str] = mapped_column(primary_key=True)
     baseline_label: Mapped[str]
     delta: Mapped[float] = mapped_column(Float)
-    ci_low: Mapped[float] = mapped_column(Float)
-    ci_high: Mapped[float] = mapped_column(Float)
+    # Null if the set has a single query.
+    ci_low: Mapped[float | None] = mapped_column(Float)
+    ci_high: Mapped[float | None] = mapped_column(Float)
 
 
 class ExperimentQueryResult(Base):

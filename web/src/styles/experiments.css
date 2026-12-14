@@ -37,6 +37,10 @@
   margin-top: var(--s-4);
 }
 
+.experiment .after + .job {
+  margin-top: var(--s-4);
+}
+
 .facts {
   display: flex;
   flex-wrap: wrap;
