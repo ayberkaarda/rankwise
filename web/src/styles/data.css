@@ -114,20 +114,6 @@
   transition: width var(--d-progress) linear;
 }
 
-.problem {
-  display: flex;
-  gap: 6px;
-  color: var(--failed);
-  font-size: var(--t-14);
-  line-height: 20px;
-  overflow-wrap: anywhere;
-}
-
-.problem svg {
-  flex: none;
-  margin-top: 2px;
-}
-
 @media (max-width: 720px) {
   .job {
     padding: var(--s-4);

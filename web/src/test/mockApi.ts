@@ -10,7 +10,12 @@ import { queued, sampleExperiments, SOURCE as COURIER, summarise } from './exper
 export interface MockReply {
   status: number;
   body: unknown;
+  headers?: Record<string, string>;
 }
+
+/** The token of the mock. */
+export const TOKEN = 'a-token-for-tests-only-0001';
+const MAX_WRONG_TOKENS = 10;
 
 const FIELD_GUIDE = '0b6f3c52-5f0e-4d53-9a39-8d4f6ad0c002';
 const GATEHOUSE = '0b6f3c52-5f0e-4d53-9a39-8d4f6ad0c003';
@@ -135,6 +140,9 @@ const KINDS = { function: 412, method: 388, class: 96, section: 141, paragraph: 
 export class MockApi {
   sources: Source[];
   experiments = sampleExperiments();
+  /** Most tests are about the pages, so they start with a session. */
+  signedIn = true;
+  private wrongTokens = 0;
   private readonly progress = new Map<string, Partial<SourceProgress>>();
 
   constructor(now = new Date()) {
@@ -201,6 +209,11 @@ export class MockApi {
 
   handle(method: string, url: URL, body: string | null = null): MockReply {
     const path = url.pathname.replace(/^\/api/, '');
+    if (path === '/session') return this.session(method, body);
+    if (!this.signedIn) {
+      const error = { code: 'unauthenticated', message: 'Sign in first' };
+      return { status: 401, body: { error } };
+    }
     if (path === '/search') return ok(searchResponse(url.searchParams));
     if (path === '/sources' && method === 'GET') return ok({ items: this.sources });
     if (path === '/sources' && method === 'POST') return this.add(body);
@@ -244,6 +257,25 @@ export class MockApi {
       });
     }
     return { status: 404, body: { error: { code: 'not_found', message: 'Not Found' } } };
+  }
+
+  private session(method: string, body: string | null): MockReply {
+    if (method === 'GET') return ok({ signed_in: this.signedIn });
+    if (method === 'DELETE') {
+      this.signedIn = false;
+      return { status: 204, body: null };
+    }
+    if (this.wrongTokens >= MAX_WRONG_TOKENS) {
+      const error = { code: 'too_many_attempts', message: 'Too many wrong tokens' };
+      return { status: 429, body: { error }, headers: { 'Retry-After': '42' } };
+    }
+    if ((JSON.parse(body ?? '') as { token: string }).token !== TOKEN) {
+      this.wrongTokens += 1;
+      const error = { code: 'invalid_token', message: 'This token is not valid' };
+      return { status: 401, body: { error } };
+    }
+    this.signedIn = true;
+    return { status: 204, body: null };
   }
 
   private add(body: string | null): MockReply {

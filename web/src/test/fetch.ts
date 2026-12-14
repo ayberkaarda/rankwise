@@ -12,7 +12,12 @@ export function stubFetch(override?: (url: URL, method: string) => MockReply | u
     const method = init?.method ?? 'GET';
     const body = typeof init?.body === 'string' ? init.body : null;
     const reply = override?.(parse(input), method) ?? api.handle(method, parse(input), body);
-    return Promise.resolve(Response.json(reply.body, { status: reply.status }));
+    const { status, headers } = reply;
+    return Promise.resolve(
+      status === 204
+        ? new Response(null, { status })
+        : Response.json(reply.body, { status, ...(headers && { headers }) }),
+    );
   });
   vi.stubGlobal('fetch', fetchMock);
   const calls = (path: string) =>

@@ -30,11 +30,11 @@ export function useStartExperiment() {
       if (isHere.current) navigate(`/experiments/${encodeURIComponent(id)}`);
       return null;
     } catch (reason) {
-      if (!isHere.current) return null;
+      // A page that is hidden while somebody signs in again keeps its form, so it must not stay busy.
       const problem = toApiError(reason);
       setError(problem);
       setBusy(false);
-      return problem;
+      return isHere.current ? problem : null;
     }
   }
 

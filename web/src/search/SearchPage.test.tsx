@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 
-import { App } from '../App';
+import { Pages } from '../App';
 import { failure, stubFetch } from '../test/fetch';
 import { searchResponse } from '../test/mockApi';
 
@@ -11,7 +11,7 @@ const SEARCHED = '/?q=retry+with+exponential+backoff';
 
 function open(path: string) {
   window.history.replaceState(null, '', path);
-  return render(<App />);
+  return render(<Pages />);
 }
 
 const pause = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));

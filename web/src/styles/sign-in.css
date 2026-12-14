@@ -1,0 +1,106 @@
+.door {
+  display: grid;
+  justify-content: center;
+  padding: clamp(32px, 16vh, 144px) var(--gutter) var(--s-8);
+  overflow: clip;
+}
+
+.sign-in {
+  display: grid;
+  gap: var(--s-4);
+  width: 400px;
+  max-width: 100%;
+}
+
+.sign-in .intro {
+  display: grid;
+  gap: 6px;
+  margin-bottom: var(--s-2);
+}
+
+.sign-in code {
+  margin-top: 2px;
+  padding: 10px var(--s-3);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  font-family: var(--font-code);
+  font-size: var(--t-13);
+  line-height: 20px;
+}
+
+.sign-in code span {
+  white-space: nowrap;
+}
+
+.sign-in .btn[aria-disabled='true'] {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  cursor: not-allowed;
+}
+
+.notice {
+  display: flex;
+  gap: var(--s-2);
+  align-items: start;
+}
+
+.notice svg {
+  flex: none;
+  margin-top: 4px;
+  color: var(--ink-2);
+}
+
+.secret {
+  position: relative;
+}
+
+.secret .input {
+  padding-right: 64px;
+  font-family: var(--font-code);
+}
+
+.secret .input:read-only {
+  color: var(--ink-2);
+}
+
+.secret .txt {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 100%;
+  padding: 0 var(--s-3);
+  text-decoration: none;
+}
+
+.lines {
+  position: absolute;
+  top: calc(50% - 150px);
+  right: calc(100% + 16px);
+  width: calc(50vw - 216px);
+  height: 300px;
+  fill: none;
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.lines path {
+  vector-effect: non-scaling-stroke;
+}
+
+@media (max-width: 1080px) {
+  .lines {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .door {
+    justify-content: stretch;
+    padding-top: 40px;
+  }
+
+  .sign-in {
+    width: 100%;
+  }
+}

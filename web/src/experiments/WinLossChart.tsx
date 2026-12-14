@@ -72,8 +72,8 @@ export function WinLossChart({ duels, a, b }: WinLossChartProps) {
           onBlur={() => {
             setActive(null);
           }}
-          onPointerLeave={() => {
-            setActive(null);
+          onPointerLeave={({ currentTarget }) => {
+            if (document.activeElement !== currentTarget) setActive(null);
           }}
         >
           {duels.map(({ query, a: scoreA, b: scoreB, difference, outcome }, index) => (
@@ -84,8 +84,9 @@ export function WinLossChart({ duels, a, b }: WinLossChartProps) {
               aria-selected={index === shown}
               aria-label={`${query.query}: ${a.label} ${scoreA.toFixed(2)}, ${b.label} ${scoreB.toFixed(2)}, difference ${signedShort(difference)}`}
               className={index === active ? 'on' : undefined}
-              onPointerEnter={() => {
-                setActive(index);
+              onPointerMove={({ movementX, movementY }) => {
+                // A page that scrolls under a resting pointer must not take over from the keyboard.
+                if (movementX !== 0 || movementY !== 0) setActive(index);
               }}
             >
               <i

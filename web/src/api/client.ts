@@ -2,6 +2,7 @@ import * as v from 'valibot';
 
 import {
   acceptedSchema,
+  emptySchema,
   errorBodySchema,
   evalSetListSchema,
   evalSetSchema,
@@ -15,6 +16,7 @@ import {
   type SearchMode,
   type SearchResponse,
   searchResponseSchema,
+  sessionSchema,
   type Source,
   sourceListSchema,
   type SourceProgress,
@@ -26,12 +28,20 @@ import {
 export class ApiError extends Error {
   readonly code: string;
   readonly status: number | null;
+  /** Seconds that the server asks to wait, when it says so. */
+  readonly retryAfter: number | null;
 
-  constructor(code: string, message: string, status: number | null = null) {
+  constructor(
+    code: string,
+    message: string,
+    status: number | null = null,
+    retryAfter: number | null = null,
+  ) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
     this.status = status;
+    this.retryAfter = retryAfter;
   }
 
   /** Asking again cannot help: the request or the answer itself is wrong. */
@@ -40,6 +50,29 @@ export class ApiError extends Error {
     const { status } = this;
     return status !== null && status >= 400 && status < 500 && ![408, 425, 429].includes(status);
   }
+}
+
+const sessionEnd = new EventTarget();
+
+/** Call `listener` whenever a request is refused because the session is over. Returns how to stop. */
+export function onSessionEnd(listener: () => void): () => void {
+  sessionEnd.addEventListener('end', listener);
+  return () => {
+    sessionEnd.removeEventListener('end', listener);
+  };
+}
+
+function untilAborted(signal: AbortSignal): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => {
+      reject(signal.reason as Error);
+    });
+  });
+}
+
+/** Retry-After in seconds. The header may also hold a date, which this API does not send. */
+function secondsIn(header: string | null): number | null {
+  return header !== null && /^\d{1,6}$/.test(header.trim()) ? Number(header) : null;
 }
 
 async function request<Schema extends v.GenericSchema>(
@@ -65,7 +98,13 @@ async function request<Schema extends v.GenericSchema>(
     const parsed = v.safeParse(errorBodySchema, body);
     if (parsed.success) {
       const { code, message } = parsed.output.error;
-      throw new ApiError(code, message, response.status);
+      if (code === 'unauthenticated') {
+        sessionEnd.dispatchEvent(new Event('end'));
+        // The page is hidden now and loads again after the sign-in. An error would only flash there.
+        if (init.signal) return untilAborted(init.signal);
+      }
+      const retryAfter = secondsIn(response.headers.get('Retry-After'));
+      throw new ApiError(code, message, response.status, retryAfter);
     }
     // The proxy answers with an HTML page when the API itself is down.
     const message =
@@ -85,6 +124,27 @@ async function request<Schema extends v.GenericSchema>(
     );
   }
   return parsed.output;
+}
+
+/** Whether this browser has a session. It never fails for lack of one, so it can be asked first. */
+export async function isSignedIn(signal: AbortSignal): Promise<boolean> {
+  return (await request(sessionSchema, '/session', { signal })).signed_in;
+}
+
+/**
+ * Exchange the access token for a session. The session is a cookie that scripts cannot read, and this is
+ * the only request that ever carries the token.
+ */
+export async function signIn(token: string): Promise<void> {
+  await request(emptySchema, '/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+}
+
+export async function signOut(): Promise<void> {
+  await request(emptySchema, '/session', { method: 'DELETE' });
 }
 
 export interface SearchRequest {
@@ -163,9 +223,12 @@ export async function startExperiment(experiment: NewExperiment): Promise<string
   return id;
 }
 
+const SESSION_WAS_OVER = 'Your session had ended, so this was not sent. Try again.';
+
 /** Why an experiment was not accepted, with what to do about it. */
 export function startProblem(reason: unknown): string {
   const error = toApiError(reason);
+  if (error.code === 'unauthenticated') return SESSION_WAS_OVER;
   return error.status === 429
     ? 'Too many experiments are waiting. Try again when one of them is done.'
     : error.message;
@@ -174,6 +237,7 @@ export function startProblem(reason: unknown): string {
 /** Why a source was not accepted, with what to do about it. */
 export function submitProblem(reason: unknown): string {
   const error = toApiError(reason);
+  if (error.code === 'unauthenticated') return SESSION_WAS_OVER;
   if (error.status === 429) {
     return 'Too many sources are waiting to be indexed. Try again when one of them is done.';
   }

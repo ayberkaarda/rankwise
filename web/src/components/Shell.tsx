@@ -1,8 +1,9 @@
 import { type ReactNode, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'wouter';
 
-import { useTheme } from '../lib/useTheme';
-import { BrandMark, Icon } from './Icon';
+import { useSignOut } from '../session/useSignOut';
+import { Header } from './Header';
+import { Problem } from './Problem';
 
 /** The pages of the app. A new page needs a line here and a route in App.tsx. */
 const PAGES = [
@@ -16,8 +17,8 @@ function isCurrent(path: string, href: string): boolean {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
-  const [theme, toggleTheme] = useTheme();
   const [path] = useLocation();
+  const { busy, failed, leave } = useSignOut();
   const main = useRef<HTMLElement>(null);
   const shownPath = useRef(path);
 
@@ -34,12 +35,8 @@ export function Shell({ children }: { children: ReactNode }) {
       <a className="skip" href="#results">
         {path === '/' ? 'Skip to results' : 'Skip to content'}
       </a>
-      <header className="top">
-        <div className="wrap">
-          <Link className="brand" href="/">
-            <BrandMark />
-            Rankwise
-          </Link>
+      <Header
+        nav={
           <nav aria-label="Main">
             {PAGES.map(({ href, label }) => (
               <Link
@@ -51,15 +48,21 @@ export function Shell({ children }: { children: ReactNode }) {
               </Link>
             ))}
           </nav>
-          <button className="btn quiet" type="button" onClick={toggleTheme}>
-            <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
-            <span>
-              {theme === 'dark' ? 'Light' : 'Dark'}
-              <span className="vh"> theme</span>
-            </span>
+        }
+        end={
+          <button className="btn quiet" type="button" aria-disabled={busy} onClick={leave}>
+            Sign out
           </button>
+        }
+      />
+      {failed && (
+        <div className="wrap still-in">
+          <Problem
+            id="sign-out-problem"
+            message="You are still signed in, because the server did not answer. Try again in a moment."
+          />
         </div>
-      </header>
+      )}
       <main ref={main} tabIndex={-1}>
         {children}
       </main>
