@@ -276,6 +276,12 @@ curl -s -H "$AUTH" -G http://localhost:8480/api/search \
   --data-urlencode 'q="exponential backoff" -jitter' -d mode=keyword -d k=3
 ```
 
+`curl` çalışırken aynı bilgisayarın diğer kullanıcıları süreç listesinde onun argümanlarını, yani bu başlığı görebilir. Böyle kullanıcılar varsa anahtarı standart girdiden verin; Bash ile:
+
+```sh
+curl -s --config - -G http://localhost:8480/api/search -d q=jitter <<<"oauth2-bearer = $(docker compose -f deploy/docker-compose.yml run --rm -T roles access-token)"
+```
+
 Kendi kaynaklarınızı ekleyin; burada bir depo ve bir belge:
 
 ```sh
@@ -435,7 +441,7 @@ Tek bir workflow, `CI`, pull request'lerde ve `main` dalına yapılan push'larda
 
 Rankwise kendi makinenizde çalışmak için tasarlandı. **Tek bir erişim anahtarı vardır, kullanıcı hesabı yoktur:** anahtarı bilen herkes her şeyde arama yapabilir, kaynak ekleyebilir ve deney başlatabilir.
 
-- **Oturum açma.** Sağlık kontrolü, oturum açmanın kendisi ve API başvurusu dışında API'nin her adresi anahtar ya da oturum ister. Anahtar rastgeledir ya da sizin seçtiğiniz en az 24 karakterdir. Tarayıcı, hiçbir betiğin okuyamadığı ve anahtar hakkında bilgi vermeyen bir çerezde rastgele bir oturum kimliği alır. Bir dakika içinde on yanlış anahtar girilirse yeni oturum açmak bir süre durur, oturumu açık olanlar çalışmaya devam eder. Anahtarlar ve oturumlar hiçbir loga, trace'e ya da metriğe girmez.
+- **Oturum açma.** Sağlık kontrolü, oturum açmanın kendisi ve API başvurusu dışında API'nin her adresi anahtar ya da oturum ister. Anahtar rastgeledir ya da sizin seçtiğiniz en az 24 karakterdir. Tarayıcı, hiçbir betiğin okuyamadığı ve anahtar hakkında bilgi vermeyen bir çerezde rastgele bir oturum kimliği alır. Bir dakika içinde on yanlış anahtar girilirse sonraki yanlış denemeler bir süre geri çevrilir. Doğru anahtar her zaman çalışır. Anahtarlar ve oturumlar hiçbir loga, trace'e ya da metriğe girmez.
 - **Çerezler port ayırmaz.** Tarayıcı, `localhost` çerezlerini `localhost` üzerindeki her porta gönderir. Bu yüzden başka bir programın orada, `/api` altındaki bir adreste sunduğu sayfayı açarsanız oturumunuz ona da gider. Oturumunuz açıkken `localhost` üzerinde güvenmediğiniz bir şey açmayın ya da Rankwise için `http://127.0.0.1:5480` adresini kullanın; tarayıcı için bu ayrı bir host'tur. Böyle bir sayfa kendi başına Rankwise'da bir şey değiştiremez, çünkü API başka bir porttan gelen yazma isteklerini reddeder.
 - **Yalnızca loopback.** Compose bütün portları `127.0.0.1` adresine bağlar; Grafana, Prometheus, Tempo ve collector da buna dahildir. Bu dördünde giriş yoktur; makinenizdeki her program ve her kullanıcı ölçümleri okuyabilir. Nginx yalnızca loopback adreslerini ve adlarını kabul eder, API ise `RANKWISE_ALLOWED_HOSTS` JSON listesindeki adlarla tam eşleşme arar. Sayfayı başkalarının erişimine açmadan önce önüne TLS kullanan bir reverse proxy koyun; yoksa anahtar ve oturum ağdan okunabilir biçimde geçer.
 - **Veritabanı.** Migration'ların, API'nin ve worker'ın ayrı birer rolü vardır; her rol yalnızca ihtiyaç duyduğu haklara sahiptir ve hiçbiri superuser değildir. Parolalar ilk başlatmada üretilir ve her container yalnızca kendi parolasını okuyabilir. Superuser ağ üzerinden giriş yapamaz.

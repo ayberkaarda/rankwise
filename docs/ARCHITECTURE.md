@@ -154,7 +154,7 @@ In Compose, `roles` writes that file: with the variable if there is one, otherwi
 
 | Request | Answer |
 |---|---|
-| `POST /api/session` with `{"token": "..."}` | 204 and the cookie `rankwise_session`, or 401 `invalid_token`. After ten wrong tokens within a minute 429 `too_many_attempts` with `Retry-After`, also for the right token |
+| `POST /api/session` with `{"token": "..."}` | 204 and the cookie `rankwise_session`, or 401 `invalid_token`. After ten wrong tokens within a minute, further wrong ones get 429 `too_many_attempts` with `Retry-After` |
 | `GET /api/session` | 200 with `{"signed_in": true}` or `false` |
 | `DELETE /api/session` | 204. The session ends, also for copies of the cookie |
 
@@ -234,7 +234,7 @@ limit of its container allows for.
 | Requests that keep the database busy | Every statement of a request has a time limit |
 | A worker that takes the machine down | Compose limits its memory, its processes and its `/tmp` |
 | Someone without the access token | Every request is refused before it is routed and before its body is read, unless its route is on a short list. A test compares that list with the routes of the application. Without a token of 24 characters, the API does not start |
-| Guessing the token | A random one has 256 bits. After ten wrong ones in a minute, signing in stops for everybody until the minute is over. Requests with a wrong bearer token are not slowed down, because the right one must always work, so a token of your own should be as hard to guess as a random one |
+| Guessing the token | Its length is the protection: a random one has 256 bits, so a token of your own should be as hard to guess. After ten wrong ones in a minute, further wrong sign-ins get 429. The right token always works, or any program on the machine could keep everybody out with wrong ones |
 | A stolen or planted cookie | The session is random and kept in the API as a hash, ends after twelve hours or by signing out, and cannot be read by scripts. A second cookie of the same name does not hide the right one. Other sites, and other ports of the same host, cannot use it for writes |
 | Leaking internals | Only prepared messages reach the user. Git failure logs contain the subcommand and exit status only |
 | Queries and documents in logs | nginx logs requests without their query, and nothing in its error log, because each of its messages about a request quotes the query. The status of the API is in the access log instead |

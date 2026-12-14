@@ -276,6 +276,12 @@ curl -s -H "$AUTH" -G http://localhost:8480/api/search \
   --data-urlencode 'q="exponential backoff" -jitter' -d mode=keyword -d k=3
 ```
 
+While `curl` runs, other users of the same computer can see its arguments in the process list, and so the header. If there are any, pass the token on standard input instead, here with Bash:
+
+```sh
+curl -s --config - -G http://localhost:8480/api/search -d q=jitter <<<"oauth2-bearer = $(docker compose -f deploy/docker-compose.yml run --rm -T roles access-token)"
+```
+
 Add sources of your own, here a repository and a document:
 
 ```sh
@@ -435,7 +441,7 @@ One workflow, `CI`, runs on pull requests and on pushes to `main`, with a read-o
 
 Rankwise is meant for your own machine. **There is one access token and no accounts:** whoever has it can search everything, add sources and start experiments.
 
-- **Sign-in.** Every address of the API needs the token or a session, apart from the health check, the sign-in itself and the API reference. The token is random, or at least 24 characters that you choose. The browser gets a random session in a cookie that no script can read and that says nothing about the token. After ten wrong tokens in a minute, signing in waits, while whoever is signed in can go on working. Tokens and sessions are in no log, trace or metric.
+- **Sign-in.** Every address of the API needs the token or a session, apart from the health check, the sign-in itself and the API reference. The token is random, or at least 24 characters that you choose. The browser gets a random session in a cookie that no script can read and that says nothing about the token. After ten wrong tokens in a minute, further wrong ones are refused for a while. The right token always works. Tokens and sessions are in no log, trace or metric.
 - **Cookies know no ports.** A browser sends the cookies of `localhost` to every port of `localhost`. So a page that another program serves there, on an address below `/api`, receives your session if you open it. Open nothing on `localhost` that you do not trust while you are signed in, or use `http://127.0.0.1:5480` for Rankwise: to a browser, that is another host. Such a page cannot change anything in Rankwise by itself, because the API refuses writes that come from another port.
 - **Loopback only.** Compose binds every port to `127.0.0.1`, also those of Grafana, Prometheus, Tempo and the collector. Those four have no login, so every program and every user of your machine can read the measurements. Nginx accepts only loopback host names and addresses, and the API allows exact host names from `RANKWISE_ALLOWED_HOSTS` (a JSON list). Before anyone else can reach the page, put a reverse proxy with TLS in front, because the token and the session would otherwise cross the network readable.
 - **Database.** The migrations, the API and the worker each have a role of their own, with the rights they need and no superuser among them. Their passwords are made at the first start, and each container can read only its own. The superuser cannot log in over the network.
