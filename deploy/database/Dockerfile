@@ -1,4 +1,4 @@
-FROM pgvector/pgvector:pg16
+FROM pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
 COPY prepare-roles.sh /usr/local/bin/prepare-roles
 COPY database-url.sh /usr/local/bin/database-url
 # One folder per role, so that a container can be given the password of its own role only. A volume
