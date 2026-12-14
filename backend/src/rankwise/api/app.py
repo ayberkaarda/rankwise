@@ -7,7 +7,7 @@ from fastapi import FastAPI
 
 from rankwise import __version__
 from rankwise.api.errors import install_error_handlers
-from rankwise.api.routers import health
+from rankwise.api.routers import health, sources
 from rankwise.config import Settings
 from rankwise.db.session import create_engine, create_session_factory
 from rankwise.embedding import Embedder, artifacts
@@ -56,4 +56,5 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
     )
     install_error_handlers(app)
     app.include_router(health.router, prefix="/api")
+    app.include_router(sources.router, prefix="/api")
     return app
