@@ -16,7 +16,7 @@ async def _get_health(settings: Settings, embedder: Embedder | None) -> Response
     app = create_app(settings, embedder=embedder)
     async with (
         app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app), base_url="http://test") as client,
+        AsyncClient(transport=ASGITransport(app), base_url="http://localhost") as client,
     ):
         return await client.get("/api/health")
 

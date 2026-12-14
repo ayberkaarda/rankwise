@@ -48,7 +48,7 @@ async def client(lab: Lab) -> AsyncIterator[AsyncClient]:
     app = create_app(lab.settings, embedder=HashEmbedder())
     async with (
         app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app), base_url="http://test") as client,
+        AsyncClient(transport=ASGITransport(app), base_url="http://localhost") as client,
     ):
         yield client
 
