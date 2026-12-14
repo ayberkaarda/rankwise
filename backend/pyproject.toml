@@ -1,0 +1,66 @@
+[project]
+name = "rankwise"
+version = "0.1.0"
+description = "Hybrid search over documents and code, with measured retrieval quality"
+requires-python = "==3.12.*"
+license = "MIT"
+authors = [{ name = "Ayberk Arda" }]
+dependencies = [
+    "alembic>=1.20",
+    "fastapi>=0.168",
+    "numpy>=2.5",
+    "onnxruntime>=1.32",
+    "pgvector>=0.5",
+    "psycopg[binary]>=3.3",
+    "pydantic-settings>=2.16",
+    "sqlalchemy[asyncio]>=2.1",
+    "tokenizers>=0.23",
+    "uvicorn>=0.57",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28",
+    "hypothesis>=6.170",
+    "mypy>=2.4",
+    "pytest>=9.2",
+    "pytest-asyncio>=1.5",
+    "ruff>=0.17",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rankwise"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = [".", "src"]
+
+[tool.ruff.lint]
+select = ["ASYNC", "B", "C4", "E", "F", "I", "N", "PT", "RUF", "S", "SIM", "UP", "W"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests", "migrations"]
+mypy_path = "src"
+explicit_package_bases = true
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = "onnxruntime.*"
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = ["--strict-markers", "--strict-config", "-ra", "--import-mode=importlib"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["error"]
