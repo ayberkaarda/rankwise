@@ -8,7 +8,7 @@ import { Icon } from '../components/Icon';
 import { Problem } from '../components/Problem';
 
 /** Prints the token of the Compose stack. The README names the same command. */
-const TOKEN_COMMAND = 'docker compose -f deploy/docker-compose.yml run --rm -T roles access-token';
+const TOKEN_COMMAND = 'docker compose -f deploy/docker-compose.yml exec -T db access-token';
 
 interface SignInPageProps {
   /** Why a person who had a session sees this page, or null for one who comes to it first. */

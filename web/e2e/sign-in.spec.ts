@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 import { expectSound } from './checks';
-import { accessToken, LIVE, mockApi } from './mock';
+import { accessToken, LIVE, mockApi, submitToken } from './mock';
 
 const ASKED = '/?q=retry+with+exponential+backoff&mode=keyword';
 
@@ -14,8 +14,7 @@ test('sign in, land on the address that was asked for, and sign out', async ({ p
   const token = page.getByLabel('Access token');
   await expect(token).toBeFocused();
   await expect(page.getByRole('navigation')).toHaveCount(0);
-  await page.keyboard.insertText(accessToken());
-  await page.keyboard.press('Enter');
+  await submitToken(page);
 
   await expect(page.getByRole('heading', { name: /^\d+ results$/ })).toBeVisible();
   await expect(page).toHaveURL((url) => url.pathname + url.search === ASKED);
@@ -30,7 +29,7 @@ test('sign in, land on the address that was asked for, and sign out', async ({ p
     ]),
   );
   expect(readable.includes(accessToken())).toBe(false);
-  expect(readable).not.toContain('rankwise_session');
+  expect(readable.includes('rankwise_session')).toBe(false);
 
   await page.reload();
   await expect(page.getByRole('heading', { name: /^\d+ results$/ })).toBeVisible();
@@ -54,6 +53,27 @@ test('signing out in one tab empties the others', async ({ page, context }) => {
   await expect(other.locator('.hit')).toHaveCount(0);
 });
 
+test('results are gone when their session ends, and are loaded again', async ({ page }) => {
+  const api = await mockApi(page);
+  await page.goto(ASKED);
+  const results = page.getByRole('heading', { name: /^\d+ results$/ });
+  await expect(results).toBeVisible();
+  await page.getByRole('textbox', { name: 'Search query' }).fill('typed but not sent');
+
+  api.signedIn = false;
+  await page.context().clearCookies();
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.getByText(/^Your session ended/)).toBeVisible();
+  await expect(page.locator('.hit, nav, .map')).toHaveCount(0);
+
+  await submitToken(page);
+  await expect(results).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Search query' })).toHaveValue(
+    'typed but not sent',
+  );
+  await expect(page).toHaveURL((url) => url.pathname + url.search === ASKED);
+});
+
 test('a session that ends in the middle of work leads back to it', async ({ page }) => {
   const api = await mockApi(page);
   await page.goto('/experiments/new');
@@ -65,8 +85,7 @@ test('a session that ends in the middle of work leads back to it', async ({ page
   await expect(page.getByText(/^Your session ended/)).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Name' })).toHaveCount(0);
 
-  await page.getByLabel('Access token').fill(accessToken());
-  await page.keyboard.press('Enter');
+  await submitToken(page);
   await expect(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Half a day of work');
   await expect(page).toHaveURL(/\/experiments\/new$/);
 });

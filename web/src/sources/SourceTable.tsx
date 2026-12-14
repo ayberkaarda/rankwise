@@ -82,8 +82,6 @@ function SourceRow({ source, progress, onOpen, onRetry }: SourceRowProps) {
     try {
       await action();
     } catch (reason) {
-      // The page was hidden or left, which is no problem of the source.
-      if (reason instanceof DOMException && reason.name === 'AbortError') return;
       setProblem(submitProblem(reason));
     } finally {
       setBusy(false);

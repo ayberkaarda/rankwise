@@ -5,6 +5,7 @@ import { FoldButton } from '../components/FoldButton';
 import { Icon } from '../components/Icon';
 import { Mark } from '../components/Mark';
 import { Segmented } from '../components/Segmented';
+import { useDraft } from '../session/drafts';
 import { BalanceSlider } from './BalanceSlider';
 import { RESULT_COUNTS, type SearchParams } from './params';
 import type { Gesture } from './useSearchResults';
@@ -18,7 +19,7 @@ interface SearchControlsProps {
 export function SearchControls({ params, sources, onChange }: SearchControlsProps) {
   const { q, mode, fusion, alpha, source, k } = params;
   const input = useRef<HTMLInputElement>(null);
-  const [text, setText] = useState(q);
+  const [text, setText] = useDraft(`query after ${q}`, q);
   const [shownQuery, setShownQuery] = useState(q);
   const [open, setOpen] = useState(fusion === 'weighted');
 

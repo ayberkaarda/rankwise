@@ -3,10 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 
 import { App } from '../App';
-import { stubFetch } from '../test/fetch';
-import { TOKEN } from '../test/mockApi';
+import { failure, stubFetch } from '../test/fetch';
+import { type MockReply, TOKEN } from '../test/mockApi';
 
 const ASKED = '/?q=backoff&mode=keyword&k=20';
+const REPOSITORY = 'https://github.com/example/courier-next';
 
 function open(path: string) {
   window.history.replaceState(null, '', path);
@@ -197,42 +198,201 @@ test('Sign out that does not reach the server says that the session is still the
   expect(screen.getByRole('navigation')).toBeVisible();
 });
 
-test('a session that ends in the middle of work keeps the address and what was typed', async () => {
+const becomeVisible = () => fireEvent(document, new Event('visibilitychange'));
+
+async function signInAgain() {
+  await userEvent.type(await field(), `${TOKEN}{Enter}`);
+  await screen.findByRole('navigation');
+}
+
+test('a session that ends in the middle of work keeps the address and loads the results again', async () => {
   const { api, calls } = stubFetch();
-  open(ASKED);
+  const { container } = open(ASKED);
   await screen.findByRole('heading', { name: /^\d+ results$/ });
   await userEvent.type(screen.getByRole('textbox', { name: 'Search query' }), ' retry');
   const before = calls('/api/search').length;
-  const scrollTo = vi.fn();
-  vi.stubGlobal('scrollTo', scrollTo);
-  vi.stubGlobal('scrollY', 700);
 
   api.signedIn = false;
   await userEvent.click(screen.getByRole('radio', { name: 'Vector' }));
   expect(await screen.findByText(/^Your session ended/)).toBeVisible();
-  expect(screen.queryByRole('textbox', { name: 'Search query' })).not.toBeInTheDocument();
   expect(address()).toBe('/?q=backoff+retry&mode=vector&k=20');
+  // Nothing that the server returned is left, not even out of sight.
+  expect(container.querySelector('.hit, nav, .map, option')).toBeNull();
+  expect(container.innerHTML).not.toMatch(/next_delay|courier/);
 
-  await userEvent.type(await field(), `${TOKEN}{Enter}`);
+  await signInAgain();
   expect(await screen.findByRole('textbox', { name: 'Search query' })).toHaveValue('backoff retry');
   expect(await screen.findByText(/for backoff retry, ranked by vector/)).toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(calls('/api/search').length).toBe(before + 2);
-  expect(scrollTo).toHaveBeenLastCalledWith(0, 700);
+});
+
+test('a query that was typed but not sent is still in the box', async () => {
+  const { api, calls } = stubFetch();
+  open(ASKED);
+  await screen.findByRole('heading', { name: /^\d+ results$/ });
+  await userEvent.type(screen.getByRole('textbox', { name: 'Search query' }), ' with jitter');
+  api.signedIn = false;
+  becomeVisible();
+  await signInAgain();
+  expect(screen.getByRole('textbox', { name: 'Search query' })).toHaveValue('backoff with jitter');
+  expect(await screen.findByRole('heading', { name: /^\d+ results$/ })).toBeVisible();
+  expect(calls('/api/search').at(-1)?.searchParams.get('q')).toBe('backoff');
 });
 
 test('a form that could not be sent is still there after signing in again', async () => {
   const { api } = stubFetch();
   open('/experiments/new');
   await userEvent.type(await screen.findByRole('textbox', { name: 'Name' }), 'Half a day of work');
+  await userEvent.click(screen.getByRole('button', { name: 'Add variant' }));
   api.signedIn = false;
   await userEvent.click(screen.getByRole('button', { name: 'Run experiment' }));
-  await userEvent.type(await field(), `${TOKEN}{Enter}`);
+  await signInAgain();
 
   expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Half a day of work');
-  expect(screen.getByRole('alert')).toHaveTextContent('Your session had ended');
+  expect(screen.getByDisplayValue('Hybrid RRF copy')).toBeVisible();
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Your session ended while this was being sent',
+  );
   await userEvent.click(screen.getByRole('button', { name: 'Run experiment' }));
   expect(await screen.findByRole('heading', { name: 'Half a day of work' })).toBeVisible();
+});
+
+test('a repository that could not be added is still in its field', async () => {
+  const { api } = stubFetch();
+  const { container } = open('/sources');
+  await screen.findByRole('row', { name: /^courier/ });
+  await userEvent.type(screen.getByRole('textbox', { name: 'Repository URL' }), REPOSITORY);
+  api.signedIn = false;
+  await userEvent.click(screen.getByRole('button', { name: 'Index repository' }));
+  await screen.findByText(/^Your session ended/);
+  expect(container.innerHTML).not.toContain('src/courier');
+
+  await signInAgain();
+  expect(await screen.findByRole('textbox', { name: 'Repository URL' })).toHaveValue(REPOSITORY);
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Your session ended while this was being sent',
+  );
+});
+
+test('what was typed comes back once, and not after signing out', async () => {
+  const { api } = stubFetch();
+  open('/sources');
+  const type = async (text: string) => {
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Repository URL' }), text);
+  };
+  await type('https://one');
+  api.signedIn = false;
+  becomeVisible();
+  await signInAgain();
+  expect(await screen.findByRole('textbox', { name: 'Repository URL' })).toHaveValue('https://one');
+  await userEvent.click(screen.getByRole('link', { name: 'Search' }));
+  await userEvent.click(screen.getByRole('link', { name: 'Sources' }));
+  expect(await screen.findByRole('textbox', { name: 'Repository URL' })).toHaveValue('');
+
+  await type('https://two');
+  await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+  await signInAgain();
+  expect(await screen.findByRole('textbox', { name: 'Repository URL' })).toHaveValue('');
+});
+
+/** A single answer that arrives when the test says so. */
+function late() {
+  let send: (reply: MockReply) => void = () => undefined;
+  const reply = new Promise<MockReply>((resolve) => {
+    send = resolve;
+  });
+  return {
+    reply,
+    send: (value: MockReply) =>
+      act(async () => {
+        send(value);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      }),
+  };
+}
+
+const UNAUTHENTICATED = failure(401, 'unauthenticated', 'Sign in first');
+
+test('a 401 of an earlier session does not end a newer one', async () => {
+  const old = late();
+  const { api } = stubFetch((_url, method) =>
+    method === 'POST' && _url.pathname === '/api/experiments' ? old.reply : undefined,
+  );
+  open('/experiments/new');
+  await userEvent.type(await screen.findByRole('textbox', { name: 'Name' }), 'Half a day of work');
+  await userEvent.click(screen.getByRole('button', { name: 'Run experiment' }));
+  api.signedIn = false;
+  becomeVisible();
+  await signInAgain();
+
+  await old.send(UNAUTHENTICATED);
+  expect(screen.getByRole('navigation')).toBeVisible();
+  expect(screen.queryByLabelText('Access token')).not.toBeInTheDocument();
+  expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Half a day of work');
+});
+
+test('a search of an earlier session that is refused late does not end a newer one', async () => {
+  const old = late();
+  let first = true;
+  stubFetch((url) => {
+    if (url.pathname !== '/api/search' || !first) return undefined;
+    first = false;
+    return old.reply;
+  });
+  open(ASKED);
+  await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+  await signInAgain();
+  expect(await screen.findByRole('heading', { name: /^\d+ results$/ })).toBeVisible();
+  await old.send(UNAUTHENTICATED);
+  expect(screen.getByRole('heading', { name: /^\d+ results$/ })).toBeVisible();
+});
+
+test('a late answer about an earlier session changes nothing in a newer one', async () => {
+  const old = late();
+  let hold = false;
+  stubFetch((url, method) => {
+    if (!hold || method !== 'GET' || url.pathname !== '/api/session') return undefined;
+    hold = false;
+    return old.reply;
+  });
+  open('/sources');
+  await screen.findByRole('navigation');
+  hold = true;
+  becomeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+  await signInAgain();
+  await old.send({ status: 200, body: { signed_in: false } });
+  expect(screen.getByRole('navigation')).toBeVisible();
+});
+
+test('a late answer that there was a session does not undo a sign-out', async () => {
+  const old = late();
+  let hold = false;
+  stubFetch((url, method) =>
+    hold && method === 'GET' && url.pathname === '/api/session' ? old.reply : undefined,
+  );
+  open('/sources');
+  await screen.findByRole('navigation');
+  hold = true;
+  becomeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+  expect(await screen.findByText('You are signed out.')).toBeVisible();
+  await old.send({ status: 200, body: { signed_in: true } });
+  expect(screen.getByText('You are signed out.')).toBeVisible();
+  expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+});
+
+test('a late sign-out of an earlier session does not close a newer one', async () => {
+  const old = late();
+  const { api } = stubFetch((_url, method) => (method === 'DELETE' ? old.reply : undefined));
+  open('/sources');
+  await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+  api.signedIn = false;
+  becomeVisible();
+  await signInAgain();
+  await old.send({ status: 204, body: null });
+  expect(screen.getByRole('navigation')).toBeVisible();
 });
 
 test('pages behind the sign-in page ask for nothing', async () => {
@@ -286,8 +446,6 @@ test('a proxy without an API behind it counts as no answer, not as signed out', 
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(await screen.findByRole('navigation')).toBeVisible();
 });
-
-const becomeVisible = () => fireEvent(document, new Event('visibilitychange'));
 
 test('a tab that is looked at again notices that its session ran out, and keeps what was typed', async () => {
   const { api } = stubFetch();
@@ -344,14 +502,13 @@ test('Sign out removes the page from the other tabs at once', async () => {
   channel.close();
 });
 
-test('Sign out elsewhere also removes a page that waits behind the sign-in page', async () => {
+test('Sign out elsewhere also counts for a tab whose session ended', async () => {
   const { api } = stubFetch();
   const { container } = open(ASKED);
   await screen.findByRole('heading', { name: /^\d+ results$/ });
   api.signedIn = false;
   becomeVisible();
   await screen.findByText(/^Your session ended/);
-  expect(container.querySelector('.hit')).not.toBeNull();
 
   const other = new BroadcastChannel('rankwise-session');
   other.postMessage('signed-out');

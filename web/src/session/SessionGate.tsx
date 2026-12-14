@@ -1,19 +1,12 @@
-import {
-  Activity,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { type ApiError, isSignedIn, onSessionEnd, toApiError } from '../api/client';
+import { type ApiError, dropRequests, isSignedIn, onSessionEnd, toApiError } from '../api/client';
 import { ErrorPanel } from '../components/ErrorPanel';
 import { Header } from '../components/Header';
 import { poll } from '../lib/poll';
 import { useDelayed } from '../lib/useDelayed';
 import { SignedOutContext } from './context';
+import { Drafts, DraftsContext } from './drafts';
 import { SignInPage } from './SignInPage';
 
 const RETRY_MS = 1500;
@@ -25,18 +18,38 @@ type Session = 'unknown' | 'in' | 'out' | 'closed' | 'ended';
 
 /**
  * Shows the pages only to a browser with a session, and the sign-in page in their place otherwise. The
- * address never changes, so signing in leads to what was asked for, with its query.
+ * address never changes, so signing in leads to what was asked for, with its query. A page whose session
+ * ended is gone with all that the server returned, and only what was typed comes back.
  */
 export function SessionGate({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session>('unknown');
   const [error, setError] = useState<ApiError | null>(null);
   const [attempt, setAttempt] = useState(0);
 
+  const [drafts] = useState(() => new Drafts());
+
+  // Known at once, while the state follows with the next render. An answer can arrive in between.
+  const now = useRef<Session>('unknown');
+  const change = useCallback(
+    (next: Session) => {
+      if (now.current === next) return;
+      if (next === 'ended') drafts.keep();
+      if (next === 'closed') drafts.forget();
+      now.current = next;
+      dropRequests();
+      setSession(next);
+    },
+    [drafts],
+  );
+  const end = useCallback(() => {
+    if (now.current === 'in') change('ended');
+  }, [change]);
+
   useEffect(() => {
     if (session !== 'unknown') return;
     return poll(RETRY_MS, async (signal) => {
       try {
-        setSession((await isSignedIn(signal)) ? 'in' : 'out');
+        change((await isSignedIn(signal)) ? 'in' : 'out');
         setError(null);
         return false;
       } catch (reason) {
@@ -44,14 +57,8 @@ export function SessionGate({ children }: { children: ReactNode }) {
         throw reason;
       }
     });
-  }, [session, attempt]);
+  }, [session, attempt, change]);
 
-  // Where the page was scrolled when its session ended. Hiding it loses that.
-  const top = useRef(0);
-  const end = useCallback(() => {
-    top.current = window.scrollY;
-    setSession((current) => (current === 'in' ? 'ended' : current));
-  }, []);
   useEffect(() => onSessionEnd(end), [end]);
 
   // Other tabs share the session, so it can start or end while this one is in the background.
@@ -62,8 +69,8 @@ export function SessionGate({ children }: { children: ReactNode }) {
       if (document.visibilityState !== 'visible') return;
       isSignedIn(controller.signal).then(
         (signedIn) => {
-          if (!signedIn) end();
-          else if (session !== 'in') setSession('in');
+          if (signedIn) change('in');
+          else end();
         },
         () => {
           // Nothing is known then. The next request or the form reports a server that does not answer.
@@ -75,42 +82,38 @@ export function SessionGate({ children }: { children: ReactNode }) {
       document.removeEventListener('visibilitychange', look);
       controller.abort();
     };
-  }, [session, end]);
+  }, [session, change, end]);
 
   // Signing out on purpose in one tab empties all of them at once, without waiting to be looked at.
   const tabs = useRef<BroadcastChannel>(null);
   useEffect(() => {
     const channel = new BroadcastChannel('rankwise-session');
     channel.addEventListener('message', ({ data }) => {
-      if (data === SIGNED_OUT) setSession('closed');
+      if (data === SIGNED_OUT) change('closed');
     });
     tabs.current = channel;
     return () => {
       channel.close();
     };
-  }, []);
+  }, [change]);
 
   const isOut = session === 'out' || session === 'closed' || session === 'ended';
   const wasOut = useRef(false);
   useLayoutEffect(() => {
-    if (session === 'in' && wasOut.current) {
-      window.scrollTo(0, top.current);
-      top.current = 0;
-      // The form had the focus and is gone.
-      if (document.activeElement === document.body) {
-        document.querySelector('main')?.focus({ preventScroll: true });
-      }
+    // The form had the focus and is gone.
+    if (session === 'in' && wasOut.current && document.activeElement === document.body) {
+      document.querySelector('main')?.focus({ preventScroll: true });
     }
     wasOut.current = isOut;
   }, [session, isOut]);
 
   const onSignedIn = useCallback(() => {
-    setSession('in');
-  }, []);
+    change('in');
+  }, [change]);
   const onSignedOut = useCallback(() => {
-    setSession('closed');
+    change('closed');
     tabs.current?.postMessage(SIGNED_OUT);
-  }, []);
+  }, [change]);
 
   if (session === 'unknown') {
     return (
@@ -122,22 +125,13 @@ export function SessionGate({ children }: { children: ReactNode }) {
       />
     );
   }
+  if (isOut) {
+    return <SignInPage reason={session === 'out' ? null : session} onSignedIn={onSignedIn} />;
+  }
   return (
-    <>
-      {isOut && (
-        <SignInPage
-          reason={session === 'closed' || session === 'ended' ? session : null}
-          onSignedIn={onSignedIn}
-        />
-      )}
-      {(session === 'in' || session === 'ended') && (
-        // A page whose session ended keeps what was typed, out of sight and without any requests. One
-        // that was left on purpose is gone.
-        <Activity mode={session === 'in' ? 'visible' : 'hidden'}>
-          <SignedOutContext value={onSignedOut}>{children}</SignedOutContext>
-        </Activity>
-      )}
-    </>
+    <SignedOutContext value={onSignedOut}>
+      <DraftsContext value={drafts}>{children}</DraftsContext>
+    </SignedOutContext>
   );
 }
 

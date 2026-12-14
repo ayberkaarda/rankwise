@@ -556,6 +556,10 @@
   color: var(--ink-2);
 }
 
+.experiment #failure {
+  margin-top: var(--s-4);
+}
+
 .send {
   display: flex;
   flex-wrap: wrap;

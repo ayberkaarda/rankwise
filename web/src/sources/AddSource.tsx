@@ -2,7 +2,10 @@ import { type DragEvent, type SyntheticEvent, useRef, useState } from 'react';
 
 import { addRepository, submitProblem, uploadDocument } from '../api/client';
 import { Problem } from '../components/Problem';
+import { useDraft, useInterrupted } from '../session/drafts';
 
+const UNANSWERED =
+  'Your session ended while this was being sent. If it is not in the list, add it again.';
 const EXTENSIONS = ['.md', '.pdf', '.txt'];
 
 function checkUrl(value: string): string | null {
@@ -27,9 +30,10 @@ export function AddSource({ onAdded }: { onAdded: (name: string) => void }) {
 
 function RepositoryForm({ onAdded }: { onAdded: (name: string) => void }) {
   const input = useRef<HTMLInputElement>(null);
-  const [uri, setUri] = useState('');
-  const [problem, setProblem] = useState<string | null>(null);
+  const [uri, setUri] = useDraft('repository', '');
   const [busy, setBusy] = useState(false);
+  const interrupted = useInterrupted('sending repository', busy);
+  const [problem, setProblem] = useState(interrupted ? UNANSWERED : null);
 
   async function submit(event: SyntheticEvent) {
     event.preventDefault();
@@ -90,8 +94,9 @@ function RepositoryForm({ onAdded }: { onAdded: (name: string) => void }) {
 
 function DocumentDrop({ onAdded }: { onAdded: (name: string) => void }) {
   const input = useRef<HTMLInputElement>(null);
-  const [problem, setProblem] = useState<string | null>(null);
   const [uploading, setUploading] = useState<string | null>(null);
+  const interrupted = useInterrupted('sending document', uploading !== null);
+  const [problem, setProblem] = useState(interrupted ? UNANSWERED : null);
   const [over, setOver] = useState(false);
 
   async function upload(files: readonly File[]) {

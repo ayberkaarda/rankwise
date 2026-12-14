@@ -54,12 +54,16 @@ export function onSessionEnd(listener: () => void): () => void {
   };
 }
 
-function untilAborted(signal: AbortSignal): Promise<never> {
-  return new Promise((_resolve, reject) => {
-    signal.addEventListener('abort', () => {
-      reject(signal.reason as Error);
-    });
-  });
+// Aborted when the session of the requests below begins or ends.
+let session = new AbortController();
+
+/**
+ * Forget everything that was asked so far. An answer to a request of one session says nothing about the
+ * next one, however late it arrives.
+ */
+export function dropRequests(): void {
+  session.abort();
+  session = new AbortController();
 }
 
 async function request<Schema extends v.GenericSchema>(
@@ -67,19 +71,20 @@ async function request<Schema extends v.GenericSchema>(
   path: string,
   init: RequestInit,
 ): Promise<v.InferOutput<Schema>> {
+  const signal = init.signal ? AbortSignal.any([init.signal, session.signal]) : session.signal;
   let response: Response;
   let body: unknown;
   try {
-    response = await fetch(`/api${path}`, init);
+    response = await fetch(`/api${path}`, { ...init, signal });
     body = await response.json().catch(() => null);
   } catch (error) {
-    if (init.signal?.aborted) throw error;
+    if (signal.aborted) throw error;
     throw new ApiError(
       'network_error',
       'The server did not answer. Check that the API is running.',
     );
   }
-  init.signal?.throwIfAborted();
+  signal.throwIfAborted();
 
   if (!response.ok) {
     const parsed = v.safeParse(errorBodySchema, body);
@@ -87,8 +92,8 @@ async function request<Schema extends v.GenericSchema>(
       const { code, message } = parsed.output.error;
       if (code === 'unauthenticated') {
         sessionEnd.dispatchEvent(new Event('end'));
-        // The page is hidden now and loads again after the sign-in. An error would only flash there.
-        if (init.signal) return untilAborted(init.signal);
+        // The page that asked is gone now, and an error is nothing to show on its way out.
+        signal.throwIfAborted();
       }
       throw new ApiError(code, message, response.status);
     }
@@ -209,12 +214,9 @@ export async function startExperiment(experiment: NewExperiment): Promise<string
   return id;
 }
 
-const SESSION_WAS_OVER = 'Your session had ended, so this was not sent. Try again.';
-
 /** Why an experiment was not accepted, with what to do about it. */
 export function startProblem(reason: unknown): string {
   const error = toApiError(reason);
-  if (error.code === 'unauthenticated') return SESSION_WAS_OVER;
   return error.status === 429
     ? 'Too many experiments are waiting. Try again when one of them is done.'
     : error.message;
@@ -223,7 +225,6 @@ export function startProblem(reason: unknown): string {
 /** Why a source was not accepted, with what to do about it. */
 export function submitProblem(reason: unknown): string {
   const error = toApiError(reason);
-  if (error.code === 'unauthenticated') return SESSION_WAS_OVER;
   if (error.status === 429) {
     return 'Too many sources are waiting to be indexed. Try again when one of them is done.';
   }
