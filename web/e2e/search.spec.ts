@@ -1,20 +1,12 @@
-import { AxeBuilder } from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
 
+import { expectSound } from './checks';
 import { LIVE, mockApi } from './mock';
 
 const QUERY = 'retry with exponential backoff';
 
 const results = (page: Page) => page.getByRole('region', { name: 'Results' });
 const titles = (page: Page) => results(page).getByRole('heading', { level: 3 }).allTextContents();
-
-async function expectAccessible(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  const summary = violations.map(
-    ({ id, impact, nodes }) => `${impact ?? '?'} ${id}: ${nodes[0]?.html ?? ''}`,
-  );
-  expect(summary).toEqual([]);
-}
 
 let foreign: string[];
 
@@ -149,11 +141,7 @@ for (const theme of ['dark', 'light'] as const) {
         await page.waitForLoadState('networkidle');
         const folded = page.locator('.rail .fold');
         for (const button of await folded.all()) if (await button.isVisible()) await button.click();
-        await expectAccessible(page);
-        const overflow = await page.evaluate(
-          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        );
-        expect(overflow, path).toBe(0);
+        await expectSound(page);
       }
     });
   }
