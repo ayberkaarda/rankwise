@@ -135,6 +135,114 @@ export const evalSetSchema = v.object({
   queries: v.array(v.object({ id: v.string(), query: v.string(), category: v.string() })),
 });
 
+const experimentStatus = v.picklist(['queued', 'running', 'done', 'failed']);
+const share = v.pipe(v.number(), v.minValue(0), v.maxValue(1));
+const optional = <Schema extends v.GenericSchema>(schema: Schema) =>
+  v.optional(v.nullable(schema), null);
+
+export const experimentListSchema = v.object({
+  items: v.array(
+    v.object({
+      id: v.string(),
+      name: v.string(),
+      status: experimentStatus,
+      created_at: v.string(),
+      eval_set_name: v.string(),
+      variant_labels: v.array(v.string()),
+      best: v.nullable(v.object({ label: v.string(), 'ndcg@10': share })),
+    }),
+  ),
+});
+
+/** A setting that the mode does not use is null or missing. */
+const variantConfigSchema = v.pipe(
+  v.object({
+    mode: v.picklist(['keyword', 'vector', 'hybrid']),
+    fusion: optional(v.picklist(['rrf', 'weighted'])),
+    alpha: optional(share),
+    rrf_k: optional(rank),
+    candidates: optional(rank),
+    ef_search: optional(rank),
+  }),
+  v.check(
+    ({ mode, fusion, alpha }) =>
+      mode !== 'hybrid' || fusion === 'rrf' || (fusion === 'weighted' && alpha !== null),
+    'A hybrid variant needs its fusion settings.',
+  ),
+);
+
+const variantSchema = v.object({
+  label: v.string(),
+  config: variantConfigSchema,
+  // There are no measurements until the experiment is done.
+  metrics: optional(
+    v.object({ 'recall@5': share, 'recall@10': share, 'mrr@10': share, 'ndcg@10': share }),
+  ),
+  latency_ms: optional(v.object({ p50: score, p95: score })),
+  comparison: optional(
+    v.object({
+      baseline: v.string(),
+      metric: v.literal('ndcg@10'),
+      delta: score,
+      ci_low: score,
+      ci_high: score,
+    }),
+  ),
+});
+
+const queryScoreSchema = v.object({ 'ndcg@10': share, first_relevant_rank: v.nullable(rank) });
+
+export const experimentSchema = v.pipe(
+  v.object({
+    id: v.string(),
+    name: v.string(),
+    status: experimentStatus,
+    error: v.nullable(v.string()),
+    created_at: v.string(),
+    eval_set: v.object({
+      id: v.string(),
+      name: v.string(),
+      query_count: count,
+      source_id: optional(v.string()),
+    }),
+    progress: v.object({ done: count, total: count }),
+    variants: v.array(variantSchema),
+    per_query: v.optional(
+      v.array(
+        v.object({
+          query_id: v.string(),
+          query: v.string(),
+          category: v.string(),
+          by_variant: v.record(v.string(), queryScoreSchema),
+        }),
+      ),
+      [],
+    ),
+    by_category: v.optional(
+      v.array(
+        v.object({
+          category: v.string(),
+          query_count: count,
+          by_variant: v.record(v.string(), v.object({ 'ndcg@10': share })),
+        }),
+      ),
+      [],
+    ),
+  }),
+  v.check(
+    ({ status, variants, per_query: queries, by_category: categories }) =>
+      status !== 'done' ||
+      (variants.length > 0 &&
+        variants.every(
+          ({ label, metrics, latency_ms: latency }) =>
+            metrics !== null &&
+            latency !== null &&
+            [...queries, ...categories].every(({ by_variant: scores }) => label in scores),
+        )),
+    'A finished experiment must have every measurement.',
+  ),
+);
+
 export type Source = v.InferOutput<typeof sourceSchema>;
 export type SourceProgress = v.InferOutput<typeof sourceProgressSchema>;
 export type SearchMode = 'keyword' | 'vector' | 'hybrid';
@@ -143,4 +251,8 @@ export type SearchResult = v.InferOutput<typeof searchResultSchema>;
 export type SearchResponse = v.InferOutput<
   typeof rrfSchema | typeof weightedSchema | typeof singleSchema
 >;
+export type EvalSetSummary = v.InferOutput<typeof evalSetListSchema>['items'][number];
+export type ExperimentSummary = v.InferOutput<typeof experimentListSchema>['items'][number];
+export type Experiment = v.InferOutput<typeof experimentSchema>;
+export type VariantConfig = v.InferOutput<typeof variantConfigSchema>;
 export type EvalSet = v.InferOutput<typeof evalSetSchema>;
