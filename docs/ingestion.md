@@ -31,7 +31,7 @@ A repository URL must use `https`, name a public host and carry no credentials, 
 the default branch is read. There is no way to choose another branch or to sign in to a private repository.
 
 The bundled demo corpus is queued by `rankwise seed-demo`, which Compose runs on every start. It appears as one repository
-source named `resilience`.
+source named `resilience`. The command also stores the golden set of the corpus and queues the default experiment, once.
 
 ## Stages and status
 
@@ -56,8 +56,8 @@ again processes them again. The list and the details of sources contain `error`,
 A repository is identified by its URL, without `.git`, and a document by its file name. Submitting one again updates it:
 
 - If the content, the chunking settings, the parser versions and the model are all the same, nothing is done.
-- Otherwise all chunks of the source are replaced. If the update fails, the old chunks stay in the database, but the source is
-  `failed` and is not searched until an update succeeds.
+- Otherwise all chunks of the source are replaced. If the update fails, the source is `failed`, and searches
+  keep using the old chunks until an update succeeds.
 - A source that is submitted while it runs gets one more run afterwards.
 
 ## What is indexed

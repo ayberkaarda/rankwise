@@ -1,8 +1,7 @@
 # Architecture
 
-The diagrams show the target design. The evaluation harness and the telemetry in them do not exist yet;
-[STATUS.md](STATUS.md) says what does. [search.md](search.md) and [ingestion.md](ingestion.md) describe the two
-main paths from the outside.
+[search.md](search.md) and [ingestion.md](ingestion.md) describe the two main paths from the outside,
+[benchmarks.md](benchmarks.md) has what the evaluation measured, and [OBSERVABILITY.md](OBSERVABILITY.md) covers the telemetry.
 
 ## System
 
@@ -12,11 +11,12 @@ flowchart LR
     DOCS["Documents<br/>md, pdf, txt"]
     REPOS["Git repositories"]
   end
-  subgraph Ingest["Ingestion workers (Python)"]
+  subgraph Ingest["Worker (Python)"]
     PARSE["Parsers<br/>pdf/markdown"]
     AST["tree-sitter chunker<br/>functions, classes"]
     CHUNK["Prose chunker<br/>size / overlap / headings"]
     EMB["Embedder<br/>bge-small-en-v1.5 on ONNX Runtime"]
+    EH["Experiments<br/>Recall@k, MRR, nDCG, latency"]
   end
   subgraph PG["PostgreSQL 16"]
     TBL[("chunk<br/>text, tsvector, embedding vector")]
@@ -28,7 +28,7 @@ flowchart LR
     Q["/api/search<br/>keyword + vector in parallel"]
     FUSE["Fusion<br/>RRF / weighted"]
     EX["Explain builder"]
-    EH["Eval harness<br/>Recall@k, MRR, nDCG"]
+    EA["/api/experiments<br/>queue and results"]
   end
   UI["React UI<br/>search, explain bars, experiments"]
   OTEL["OTel → Prometheus / Tempo / Grafana"]
@@ -41,8 +41,9 @@ flowchart LR
   UI --> Q --> FUSE --> EX --> UI
   Q --> GIN
   Q --> HNSW
-  UI --> EH --> EVAL
-  EH --> Q
+  UI --> EA --> EVAL
+  EVAL -- "claim, then results" --- EH
+  EH -- "the same search code" --> TBL
   API -.-> OTEL
   Ingest -.-> OTEL
 ```

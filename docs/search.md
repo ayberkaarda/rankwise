@@ -82,6 +82,9 @@ model expects in front of queries. Candidates are the 50 chunks with the smalles
 through an HNSW index (`m = 16`, `ef_construction = 64`, `ef_search = 100`). The similarity in the response
 is 1 minus that distance.
 
+For a small corpus PostgreSQL reads all vectors instead, because that is cheaper, and the result is then exact. The demo corpus is
+searched this way.
+
 Filters apply after the index scan. pgvector's iterative scan keeps reading until enough rows pass, and if
 fewer than 50 come back, the search is repeated without the index, over every chunk that passes the filter.
 
@@ -120,7 +123,9 @@ share one score, each becomes 1. Here a one-sided hit can rank high: first place
 `alpha = 0` ranks by the keyword score and `alpha = 1` by similarity, but candidates of the other side stay
 in the list with a score of 0.
 
-Neither method is presented as the better one. That depends on the corpus and the queries, and it has to be measured.
+Which method ranks better depends on the corpus and the queries. On the demo corpus, rank fusion ties with vector search, and
+weighted fusion with `alpha = 0.7` is better than it ([benchmarks.md](benchmarks.md)). Rank fusion is the default because it has no weight that
+would have to be tuned for each corpus.
 
 ## Filters
 
