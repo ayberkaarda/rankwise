@@ -3,4 +3,8 @@ class IngestError(Exception):
 
 
 class UnusableFileError(IngestError):
-    """One file cannot be chunked. Fatal for a document, skipped in a repository."""
+    """This file can never be chunked. Fatal for a document, skipped in a repository."""
+
+
+class InterruptedFileError(IngestError):
+    """Chunking this file was cut short, perhaps only because the machine was busy."""

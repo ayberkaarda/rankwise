@@ -1,6 +1,7 @@
 """Choose how to chunk a file from its name, and turn its bytes into chunks."""
 
 import io
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
@@ -37,9 +38,12 @@ REPOSITORY_SUFFIXES = _CODE.keys() | _MARKDOWN | _PLAIN_TEXT
 
 @dataclass(frozen=True, slots=True)
 class ChunkingOptions:
-    max_chars: int
-    overlap: int
-    max_pdf_pages: int
+    max_chars: int = 1800
+    overlap: int = 200
+    max_pdf_pages: int = 500
+    # What a single file may produce.
+    max_chunks: int = 50_000
+    max_output_bytes: int = 100 * 1024 * 1024
 
 
 def suffix_of(path: str) -> str:
@@ -57,18 +61,20 @@ def decode_text(data: bytes) -> str:
     return text.replace("\r\n", "\n")
 
 
-def chunk_file(path: str, data: bytes, options: ChunkingOptions) -> list[ChunkDraft]:
-    """Chunk one file, or raise `UnusableFileError`."""
+def chunk_file(path: str, data: bytes, options: ChunkingOptions) -> Iterator[ChunkDraft]:
+    """Chunk one file, or raise `UnusableFileError`, possibly after some chunks."""
+    size = 0
+    for count, chunk in enumerate(_chunks(path, data, options), start=1):
+        size += sum(len(part.encode()) for part in (chunk.key, chunk.text, chunk.context_header))
+        if count > options.max_chunks or size > options.max_output_bytes:
+            raise UnusableFileError("The file produces too many chunks")
+        yield chunk
+
+
+def _chunks(path: str, data: bytes, options: ChunkingOptions) -> Iterable[ChunkDraft]:
     suffix = suffix_of(path)
     if dialect := _CODE.get(suffix):
-        text = decode_text(data)
-        try:
-            chunks = chunk_code(path, text, dialect)
-        except CodeSyntaxError:
-            raise UnusableFileError("The file has syntax errors") from None
-        if sum(len(chunk.text) for chunk in chunks) > _MAX_GROWTH * len(text) + _FREE_GROWTH:
-            raise UnusableFileError("The file repeats too much text, it may be minified")
-        return chunks
+        return _limit_growth(chunk_code(path, decode_text(data), dialect), len(data))
     if suffix in _MARKDOWN:
         chunk_prose = chunk_markdown
         text = decode_text(data)
@@ -81,6 +87,18 @@ def chunk_file(path: str, data: bytes, options: ChunkingOptions) -> list[ChunkDr
     else:
         raise UnusableFileError("The file type is not supported")
     return chunk_prose(path, text, max_chars=options.max_chars, overlap=options.overlap)
+
+
+def _limit_growth(chunks: Iterable[ChunkDraft], file_size: int) -> Iterator[ChunkDraft]:
+    remaining = _MAX_GROWTH * file_size + _FREE_GROWTH
+    try:
+        for chunk in chunks:
+            remaining -= len(chunk.text)
+            if remaining < 0:
+                raise UnusableFileError("The file repeats too much text, it may be minified")
+            yield chunk
+    except CodeSyntaxError:
+        raise UnusableFileError("The file has syntax errors") from None
 
 
 def extract_pdf_text(data: bytes, max_pages: int) -> str:
