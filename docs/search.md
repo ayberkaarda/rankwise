@@ -29,8 +29,9 @@ response says about every result. The code is in [`rankwise/search`](../backend/
 | `source` | all | Id of the only source to search |
 
 ```sh
-AUTH="Authorization: Bearer $(docker compose -f deploy/docker-compose.yml run --rm -T roles access-token)"
-curl -s -H "$AUTH" -G http://localhost:8480/api/search \
+TOKEN="$(docker compose -f deploy/docker-compose.yml exec -T db access-token </dev/null)"
+api() { curl -s --config - "$@" <<<"oauth2-bearer = $TOKEN"; }
+api -G http://localhost:8480/api/search \
   --data-urlencode 'q=add random jitter to the delay' -d mode=hybrid -d k=5
 ```
 

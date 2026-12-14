@@ -20,10 +20,11 @@ which limits apply. The code is in [`rankwise/ingest`](../backend/src/rankwise/i
 A repository is named by its URL. A document is uploaded as the form field `file`:
 
 ```sh
-AUTH="Authorization: Bearer $(docker compose -f deploy/docker-compose.yml run --rm -T roles access-token)"
-curl -s -H "$AUTH" http://localhost:8480/api/sources -H 'Content-Type: application/json' \
+TOKEN="$(docker compose -f deploy/docker-compose.yml exec -T db access-token </dev/null)"
+api() { curl -s --config - "$@" <<<"oauth2-bearer = $TOKEN"; }
+api http://localhost:8480/api/sources -H 'Content-Type: application/json' \
   -d '{"kind": "repo", "uri": "https://github.com/sethvargo/go-retry"}'
-curl -s -H "$AUTH" http://localhost:8480/api/sources -F file=@docs/ARCHITECTURE.md
+api http://localhost:8480/api/sources -F file=@docs/ARCHITECTURE.md
 ```
 
 Both answer `202` with the id and status of the source. The work is done by the worker process.

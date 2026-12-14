@@ -213,13 +213,14 @@ That first run shares the machine with the checks of the script. For quiet times
 Up to twelve variants can be compared, in the page under *New experiment* or through the API:
 
 ```sh
-AUTH="Authorization: Bearer $(docker compose -f deploy/docker-compose.yml run --rm -T roles access-token)"
+TOKEN="$(docker compose -f deploy/docker-compose.yml exec -T db access-token </dev/null)"
+api() { curl -s --config - "$@" <<<"oauth2-bearer = $TOKEN"; }
 
 # The query sets, with their ids
-curl -s -H "$AUTH" http://localhost:8480/api/eval-sets
+api http://localhost:8480/api/eval-sets
 
 # Start an experiment (answers 202 with its id)
-curl -s -H "$AUTH" http://localhost:8480/api/experiments -H 'Content-Type: application/json' -d '{
+api http://localhost:8480/api/experiments -H 'Content-Type: application/json' -d '{
   "name": "Three modes",
   "eval_set_id": "<eval-set-id>",
   "variants": [
@@ -229,7 +230,7 @@ curl -s -H "$AUTH" http://localhost:8480/api/experiments -H 'Content-Type: appli
   ]}'
 
 # Its progress, and its results when it is done
-curl -s -H "$AUTH" http://localhost:8480/api/experiments/<experiment-id>
+api http://localhost:8480/api/experiments/<experiment-id>
 ```
 
 Settings that are left out get the defaults of the search: `fusion` (`rrf`), `alpha` (0.5), `rrf_k` (60), `candidates` (50) and

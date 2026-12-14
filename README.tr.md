@@ -239,7 +239,7 @@ Compose; PostgreSQL'i, API'yi, bir worker'ı, web uygulamasını ve gözlemleneb
 Sayfa da API de bir erişim anahtarı ister. İlk başlatmada rastgele bir anahtar üretilir; şu komut onu yazar:
 
 ```sh
-docker compose -f deploy/docker-compose.yml run --rm -T roles access-token
+docker compose -f deploy/docker-compose.yml exec -T db access-token
 ```
 
 <http://localhost:5480> adresini açıp bu anahtarla oturum açın. Oturum on iki saat açık kalır; siz kapatırsanız ya da API yeniden başlarsa daha erken biter.
@@ -255,54 +255,56 @@ docker compose -f deploy/docker-compose.yml run --rm -T roles access-token
 | Tempo | <http://localhost:3482/ready> (trace API'si, sayfası yok) | Giriş yok |
 | OpenTelemetry collector | <http://localhost:4480> (HTTP üzerinden OTLP kabul eder) | Giriş yok |
 
-Anahtarı kendiniz seçmek isterseniz başlatmadan önce ortamda ya da `deploy/.env` dosyasında `RANKWISE_ACCESS_TOKEN` değişkenini tanımlayın: en az 24 yazdırılabilir ASCII karakteri, boşluksuz. Rastgele yeni bir anahtar için yukarıdaki komuta `--new` ekleyin ve API'yi `docker compose -f deploy/docker-compose.yml restart api` ile yeniden başlatın. İki durumda da bütün oturumlar kapanır.
-
-Komut satırından arayın. `AUTH`, bu ve sonraki bütün örneklerde kullanılan başlığı tutar:
+Yığın çalışırken anahtarı değiştirmek için:
 
 ```sh
-AUTH="Authorization: Bearer $(docker compose -f deploy/docker-compose.yml run --rm -T roles access-token)"
+docker compose -f deploy/docker-compose.yml exec -T db access-token --new </dev/null   # another random one
+docker compose -f deploy/docker-compose.yml restart api                                # uses it, and ends all sessions
+```
+
+Kendi anahtarınız için `--new` yerine `--set < token.txt` yazın; anahtar o dosyada durur. Anahtar `A-Z a-z 0-9 . _ ~ + / = -` karakterlerinden oluşur, 24 ile 1024 karakter arasındadır ve rastgele olmalıdır; örneğin bir parola yöneticisinden alın. Tahmin edilmesini engelleyen tek şey uzunluğudur. İki yol da anahtarı Compose yapılandırmasına, bir container'ın ortam değişkenlerine ya da bir loga yazmaz. `RANKWISE_ACCESS_TOKEN` yığını etkilemez; API'yi kaynaktan çalıştırırken kullanılır, `scripts/smoke.sh` ile tarayıcı testlerine de çalışan yığının anahtarını bildirir.
+
+Komut satırından arayın. `api` fonksiyonu, erişim anahtarını ekleyen `curl` komutudur; bu ve sonraki bütün örneklerde kullanılır. Çalışan bir komutun argümanlarını bilgisayarın diğer kullanıcıları da görebildiği için anahtarı standart girdiden verir. Bash ya da Zsh gerekir:
+
+```sh
+TOKEN="$(docker compose -f deploy/docker-compose.yml exec -T db access-token </dev/null)"
+api() { curl -s --config - "$@" <<<"oauth2-bearer = $TOKEN"; }
 
 # Hybrid search with rank fusion, the default
-curl -s -H "$AUTH" -G http://localhost:8480/api/search \
+api -G http://localhost:8480/api/search \
   --data-urlencode 'q=stop retrying after a maximum number of attempts' -d k=3
 
 # Weighted fusion, 70 % vector
-curl -s -H "$AUTH" -G http://localhost:8480/api/search \
+api -G http://localhost:8480/api/search \
   --data-urlencode 'q=stop retrying after a maximum number of attempts' \
   -d fusion=weighted -d alpha=0.7 -d k=3
 
 # Keyword search only, with a required phrase and an excluded word
-curl -s -H "$AUTH" -G http://localhost:8480/api/search \
+api -G http://localhost:8480/api/search \
   --data-urlencode 'q="exponential backoff" -jitter' -d mode=keyword -d k=3
-```
-
-`curl` çalışırken aynı bilgisayarın diğer kullanıcıları süreç listesinde onun argümanlarını, yani bu başlığı görebilir. Böyle kullanıcılar varsa anahtarı standart girdiden verin; Bash ile:
-
-```sh
-curl -s --config - -G http://localhost:8480/api/search -d q=jitter <<<"oauth2-bearer = $(docker compose -f deploy/docker-compose.yml run --rm -T roles access-token)"
 ```
 
 Kendi kaynaklarınızı ekleyin; burada bir depo ve bir belge:
 
 ```sh
 # Both answer 202 with the id of the source
-curl -s -H "$AUTH" http://localhost:8480/api/sources -H 'Content-Type: application/json' \
+api http://localhost:8480/api/sources -H 'Content-Type: application/json' \
   -d '{"kind": "repo", "uri": "https://github.com/sethvargo/go-retry"}'
-curl -s -H "$AUTH" http://localhost:8480/api/sources -F file=@docs/ARCHITECTURE.md
+api http://localhost:8480/api/sources -F file=@docs/ARCHITECTURE.md
 
 # All sources, and the progress of one (use an id returned above)
-curl -s -H "$AUTH" http://localhost:8480/api/sources
-curl -s -H "$AUTH" http://localhost:8480/api/sources/<source-id>/status
+api http://localhost:8480/api/sources
+api http://localhost:8480/api/sources/<source-id>/status
 ```
 
 Stratejileri demonun etiketli sorgularında karşılaştırın; aynı işi sayfadaki *New experiment* de yapar:
 
 ```sh
 # The query sets, with their ids
-curl -s -H "$AUTH" http://localhost:8480/api/eval-sets
+api http://localhost:8480/api/eval-sets
 
 # Start an experiment (answers 202 with its id)
-curl -s -H "$AUTH" http://localhost:8480/api/experiments -H 'Content-Type: application/json' -d '{
+api http://localhost:8480/api/experiments -H 'Content-Type: application/json' -d '{
   "name": "Three modes",
   "eval_set_id": "<eval-set-id>",
   "variants": [
@@ -312,7 +314,7 @@ curl -s -H "$AUTH" http://localhost:8480/api/experiments -H 'Content-Type: appli
   ]}'
 
 # Its progress, and its results when it is done
-curl -s -H "$AUTH" http://localhost:8480/api/experiments/<experiment-id>
+api http://localhost:8480/api/experiments/<experiment-id>
 ```
 
 Yığını durdurup verilerini silin:
@@ -335,8 +337,8 @@ docker compose -f deploy/docker-compose.yml run --rm roles
 
 ```sh
 # API on port 8480
-export RANKWISE_DATABASE_URL="$(docker compose -f deploy/docker-compose.yml run --rm -T roles database-url)"
-export RANKWISE_ACCESS_TOKEN="$(docker compose -f deploy/docker-compose.yml run --rm -T roles access-token)"
+export RANKWISE_DATABASE_URL="$(docker compose -f deploy/docker-compose.yml exec -T db database-url </dev/null)"
+export RANKWISE_ACCESS_TOKEN="$(docker compose -f deploy/docker-compose.yml exec -T db access-token </dev/null)"
 cd backend
 uv sync
 uv run python -m rankwise.embedding.artifacts   # downloads the pinned model into .models/
@@ -346,7 +348,7 @@ uv run uvicorn --factory rankwise.api.app:create_app --port 8480 --loop asyncio:
 
 ```sh
 # Worker
-export RANKWISE_DATABASE_URL="$(docker compose -f deploy/docker-compose.yml run --rm -T roles database-url)"
+export RANKWISE_DATABASE_URL="$(docker compose -f deploy/docker-compose.yml exec -T db database-url </dev/null)"
 cd backend
 uv run rankwise seed-demo   # queues the demo corpus and its experiment
 uv run rankwise worker      # ingests and measures whatever is queued
@@ -421,7 +423,7 @@ npx playwright install --only-shell chromium   # once
 npm run e2e                                    # headless, against the build with a mocked API
 
 # The same tests against a fresh running stack
-export RANKWISE_ACCESS_TOKEN="$(docker compose -f ../deploy/docker-compose.yml run --rm -T roles access-token)"
+export RANKWISE_ACCESS_TOKEN="$(docker compose -f ../deploy/docker-compose.yml exec -T db access-token </dev/null)"
 RANKWISE_WEB_URL=http://127.0.0.1:5480 npm run e2e
 
 docker rm --force --volumes rankwise-test-db
@@ -435,14 +437,14 @@ Tek bir workflow, `CI`, pull request'lerde ve `main` dalına yapılan push'larda
 
 - **backend:** Ruff, biçim denetimi, katı modda mypy; ardından pgvector'lü PostgreSQL ve gerçek embedding modeliyle bütün testler.
 - **web:** Node.js 24 üzerinde ESLint, Prettier, tip denetimi, birim testleri, derleme ve headless tarayıcı testleri.
-- **images and smoke test:** kabuk betiklerini ShellCheck ile, her imajın digest'iyle sabitlendiğini de bir betikle denetler, imajları derler, bütün Compose yığınını başlatır ve `scripts/smoke.sh` betiğini çalıştırır; betik oturum açıp kapatır, demo derlemi içe alınıp deneyi bitene kadar bekler, sonra bir aramayı Tempo ve Prometheus'ta izler. Ardından `scripts/check-isolation.sh`, container'ların yapamaması gerekenleri içeriden dener.
+- **images and smoke test:** kabuk betiklerini ShellCheck ile, her imajın digest'iyle sabitlendiğini de bir betikle denetler, imajları derler, bütün Compose yığınını başlatır ve `scripts/smoke.sh` betiğini çalıştırır; betik oturum açıp kapatır, demo derlemi içe alınıp deneyi bitene kadar bekler, sonra bir aramayı Tempo ve Prometheus'ta izler. Ardından `scripts/check-isolation.sh`, container'ların yapamaması gerekenleri içeriden dener; `scripts/check-rotation.sh` ise erişim anahtarını değiştirip eskisinin işe yaramadığını doğrular.
 
 ## Güvenlik notları
 
 Rankwise kendi makinenizde çalışmak için tasarlandı. **Tek bir erişim anahtarı vardır, kullanıcı hesabı yoktur:** anahtarı bilen herkes her şeyde arama yapabilir, kaynak ekleyebilir ve deney başlatabilir.
 
-- **Oturum açma.** Sağlık kontrolü, oturum açmanın kendisi ve API başvurusu dışında API'nin her adresi anahtar ya da oturum ister. Anahtar rastgeledir ya da sizin seçtiğiniz en az 24 karakterdir. Tarayıcı, hiçbir betiğin okuyamadığı ve anahtar hakkında bilgi vermeyen bir çerezde rastgele bir oturum kimliği alır. Bir dakika içinde on yanlış anahtar girilirse sonraki yanlış denemeler bir süre geri çevrilir. Doğru anahtar her zaman çalışır. Anahtarlar ve oturumlar hiçbir loga, trace'e ya da metriğe girmez.
-- **Çerezler port ayırmaz.** Tarayıcı, `localhost` çerezlerini `localhost` üzerindeki her porta gönderir. Bu yüzden başka bir programın orada, `/api` altındaki bir adreste sunduğu sayfayı açarsanız oturumunuz ona da gider. Oturumunuz açıkken `localhost` üzerinde güvenmediğiniz bir şey açmayın ya da Rankwise için `http://127.0.0.1:5480` adresini kullanın; tarayıcı için bu ayrı bir host'tur. Böyle bir sayfa kendi başına Rankwise'da bir şey değiştiremez, çünkü API başka bir porttan gelen yazma isteklerini reddeder.
+- **Oturum açma.** Sağlık kontrolü, oturum açmanın kendisi ve API başvurusu dışında API'nin her adresi anahtar ya da oturum ister. Anahtar rastgeledir; kendi seçtiğiniz anahtar da rastgele olmalıdır. Tarayıcı, hiçbir betiğin okuyamadığı ve anahtar hakkında bilgi vermeyen bir çerezde rastgele bir oturum kimliği alır. Bir dakika içinde on yanlış anahtardan sonra gelen yanlış anahtarlar 429 yanıtını alır. Bu bir uyarıdır, koruma değildir: kimse sizi dışarıda bırakamasın diye her anahtar yine karşılaştırılır; tahmini engelleyen yalnızca anahtarın uzunluğudur. Anahtarlar ve oturumlar hiçbir loga, trace'e ya da metriğe girmez.
+- **Çerezler port ayırmaz.** Tarayıcı, `localhost` çerezlerini `localhost` üzerindeki her porta gönderir. Orada çalışan başka bir programın `/api` altındaki bir adresini açarsanız oturumunuz o programa gider ve program tam erişim kazanır: siz oturumu kapatana ya da on iki saat dolana kadar her şeyi okuyabilir, kaynak ekleyebilir ve deney başlatabilir. Başka origin'lerden gelen istekleri denetlemek burada işe yaramaz, çünkü istekleri tarayıcınız değil programın kendisi gönderir. Rankwise için `http://127.0.0.1:5480` adresini kullanmak bunu ancak diğer programı `localhost` adıyla açar, `127.0.0.1` adıyla hiç açmazsanız önler; tarayıcı için bunlar iki ayrı host'tur. Başka bir porttaki sayfa yalnızca açık duruyorsa ve programı çerezi almıyorsa Rankwise'da hiçbir şeyi değiştiremez.
 - **Yalnızca loopback.** Compose bütün portları `127.0.0.1` adresine bağlar; Grafana, Prometheus, Tempo ve collector da buna dahildir. Bu dördünde giriş yoktur; makinenizdeki her program ve her kullanıcı ölçümleri okuyabilir. Nginx yalnızca loopback adreslerini ve adlarını kabul eder, API ise `RANKWISE_ALLOWED_HOSTS` JSON listesindeki adlarla tam eşleşme arar. Sayfayı başkalarının erişimine açmadan önce önüne TLS kullanan bir reverse proxy koyun; yoksa anahtar ve oturum ağdan okunabilir biçimde geçer.
 - **Veritabanı.** Migration'ların, API'nin ve worker'ın ayrı birer rolü vardır; her rol yalnızca ihtiyaç duyduğu haklara sahiptir ve hiçbiri superuser değildir. Parolalar ilk başlatmada üretilir ve her container yalnızca kendi parolasını okuyabilir. Superuser ağ üzerinden giriş yapamaz.
 - **Ağlar.** Container'lar ayrı ağlardadır: worker Grafana'ya ve API'ye, web sunucusu ise API dışında hiçbir şeye ulaşamaz. İnternete yalnızca worker, Git için çıkabilir. Docker Desktop'ta bu çıkış, makinenizdeki portlara da ulaşır.
@@ -506,7 +508,7 @@ rankwise/
 │   ├── database/          Rolleri ve erişim anahtarını oluşturan betiklerle PostgreSQL imajı
 │   ├── gateway/           Makinedeki portların arkasındaki aktarıcı
 │   └── observability/     Collector, Prometheus, Tempo ve dashboard'larıyla Grafana
-├── scripts/               Çalışan bir yığın için smoke.sh ve check-isolation.sh, imajların sabitlendiğini denetleyen bir betik
+├── scripts/               Çalışan bir yığın için smoke.sh, check-isolation.sh ve check-rotation.sh, imajların sabitlendiğini denetleyen bir betik
 ├── docs/                  Mimari, arama, içe alma, benchmark'lar, gözlemlenebilirlik, karar kayıtları, ekran görüntüleri
 └── .github/workflows/     CI: backend, web, imajlar ve smoke testi
 ```

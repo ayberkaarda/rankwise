@@ -92,8 +92,8 @@ the migration succeeded. `web` waits for a healthy `api`. No container runs as r
 
 **Roles.** `roles` is the only one that works as the superuser. It gets in through the Unix socket of the
 database, which is a volume that no other container has, and it has no network. At the first start it makes
-three passwords and the [access token](#sign-in), each in a volume of its own. The services get them as files. Only a token that
-somebody chose is in an environment variable as well.
+three passwords and the [access token](#sign-in), each in a volume of its own. The services get them as files, never as environment
+variables.
 
 | Role | Used by | Rights |
 |---|---|---|
@@ -146,15 +146,20 @@ queued once per version of the golden set.
 One access token opens the whole installation. There are no accounts, because Rankwise is for one person or a small
 group who trust each other. `rankwise/api/auth.py` and `rankwise/api/routers/session.py` contain all of it.
 
-**Token.** The API reads `RANKWISE_ACCESS_TOKEN`, or the file that `RANKWISE_ACCESS_TOKEN_FILE` names if the variable is empty.
-In Compose, `roles` writes that file: with the variable if there is one, otherwise with 32 random bytes, once.
-`docker compose -f deploy/docker-compose.yml run --rm -T roles access-token` prints it. Programs send it as `Authorization: Bearer <token>`.
+**Token.** In Compose, the token is a file in a volume, and nowhere else: not in the configuration, not in the environment of a container.
+`roles` fills it at the first start with 32 random bytes. `docker compose -f deploy/docker-compose.yml exec -T db access-token` prints it, and the
+same command with `--new` or `--set` replaces it. `docker compose exec` is used for this because its output is in no log, unlike that of a
+container. It runs in `db`, which is there in every setup, and whose owner has all the data anyway. The API reads the file when it starts,
+so a new token needs `restart api`, and then the old one and all sessions are worthless. `scripts/check-rotation.sh` proves it.
+
+From source, the API reads `RANKWISE_ACCESS_TOKEN`, or the file that `RANKWISE_ACCESS_TOKEN_FILE` names if the variable is empty. Programs send
+the token as `Authorization: Bearer <token>`. It has 24 to 1024 characters out of those that RFC 6750 allows.
 
 **Session.** A browser exchanges the token for a session, so that no page has to keep the token where a script could read it.
 
 | Request | Answer |
 |---|---|
-| `POST /api/session` with `{"token": "..."}` | 204 and the cookie `rankwise_session`, or 401 `invalid_token`. After ten wrong tokens within a minute, further wrong ones get 429 `too_many_attempts` with `Retry-After` |
+| `POST /api/session` with `{"token": "..."}` | 204 and the cookie `rankwise_session`, or 401 `invalid_token`. After ten wrong tokens within a minute, further wrong ones get 429 `too_many_attempts` with `Retry-After`. The right one is accepted at any time |
 | `GET /api/session` | 200 with `{"signed_in": true}` or `false` |
 | `DELETE /api/session` | 204. The session ends, also for copies of the cookie |
 
@@ -165,14 +170,18 @@ start. Several API processes side by side would not know each other's sessions.
 **Order.** A request passes these checks before it is routed: the host name (421), the origin of a write (403 `cross_site_request`), the
 credentials (401 `unauthenticated` with `WWW-Authenticate: Bearer`). So a cookie never counts for a write from another site. If there is an
 `Authorization` header, only that counts. Open without credentials are `GET /api/health`, `/api/session`, and the API reference with its
-files and its schema. Addresses that do not exist answer 401 as well.
+four files and its schema, each by its exact address. Addresses that do not exist answer 401 as well.
 
 **Localhost.** Browsers keep cookies per host and not per port. Every program that answers on some port of `localhost` gets the cookie of
 Rankwise for addresses below `/api`, if the browser opens them, and can set cookies that Rankwise gets. `SameSite` does not help, because
-another port is the same site. What does: the API refuses writes from another port, reads from there are unreadable without CORS headers,
-and the gateway removes all cookies before Grafana, Prometheus, Tempo and the collector. What remains is a server of somebody else that
-you open yourself on `localhost`. It would receive a working session. `127.0.0.1` is a different host to the browser, so using one name
-for Rankwise and the other for everything else separates them.
+another port is the same site. A program that receives the cookie has full access until the session is signed out or over: it can send it
+with its own requests, to which no browser adds an origin. What limits this: the API refuses writes that a browser sends from another port,
+pages there cannot read answers without CORS headers, and the gateway removes all cookies before Grafana, Prometheus, Tempo and the
+collector. What remains is an address below `/api` of somebody else's program, opened by you. Using `127.0.0.1` for Rankwise keeps the
+cookie from it only if that program is opened as `localhost` and never as `127.0.0.1`.
+
+**Caches.** Every protected answer has `Cache-Control: private, no-store`, so that no proxy hands it to somebody else and no browser keeps
+it after signing out.
 
 ## Ingestion
 
@@ -234,7 +243,7 @@ limit of its container allows for.
 | Requests that keep the database busy | Every statement of a request has a time limit |
 | A worker that takes the machine down | Compose limits its memory, its processes and its `/tmp` |
 | Someone without the access token | Every request is refused before it is routed and before its body is read, unless its route is on a short list. A test compares that list with the routes of the application. Without a token of 24 characters, the API does not start |
-| Guessing the token | Its length is the protection: a random one has 256 bits, so a token of your own should be as hard to guess. After ten wrong ones in a minute, further wrong sign-ins get 429. The right token always works, or any program on the machine could keep everybody out with wrong ones |
+| Guessing the token | The length and randomness of the token are the whole protection: 256 random bits, and a token of your own has to be random too. The 429 after ten wrong ones in a minute is feedback for people and scripts. It slows nobody down, because every token is still compared. A real pause would let any program on the machine lock everybody out |
 | A stolen or planted cookie | The session is random and kept in the API as a hash, ends after twelve hours or by signing out, and cannot be read by scripts. A second cookie of the same name does not hide the right one. Other sites, and other ports of the same host, cannot use it for writes |
 | Leaking internals | Only prepared messages reach the user. Git failure logs contain the subcommand and exit status only |
 | Queries and documents in logs | nginx logs requests without their query, and nothing in its error log, because each of its messages about a request quotes the query. The status of the API is in the access log instead |

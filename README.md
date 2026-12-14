@@ -239,7 +239,7 @@ Compose starts PostgreSQL, the API, a worker, the web app and the observability 
 The page and the API ask for an access token. The first start makes a random one, and this prints it:
 
 ```sh
-docker compose -f deploy/docker-compose.yml run --rm -T roles access-token
+docker compose -f deploy/docker-compose.yml exec -T db access-token
 ```
 
 Open <http://localhost:5480> and sign in with it. The browser then stays signed in for twelve hours, or until you sign out or the API restarts.
@@ -255,54 +255,56 @@ Open <http://localhost:5480> and sign in with it. The browser then stays signed 
 | Tempo | <http://localhost:3482/ready> (trace API, no pages) | No login |
 | OpenTelemetry collector | <http://localhost:4480> (accepts OTLP over HTTP) | No login |
 
-To choose the token yourself, set `RANKWISE_ACCESS_TOKEN` in the environment or in `deploy/.env` before the start, with at least 24 printable ASCII characters and no spaces. For another random one, add `--new` to the command above and restart the API with `docker compose -f deploy/docker-compose.yml restart api`. Either way, all sessions end.
-
-Search from the command line. `AUTH` holds the header for this and all examples below:
+To change the token while the stack runs:
 
 ```sh
-AUTH="Authorization: Bearer $(docker compose -f deploy/docker-compose.yml run --rm -T roles access-token)"
+docker compose -f deploy/docker-compose.yml exec -T db access-token --new </dev/null   # another random one
+docker compose -f deploy/docker-compose.yml restart api                                # uses it, and ends all sessions
+```
+
+For one of your own, use `--set < token.txt` instead of `--new`, with the token in that file. It has 24 to 1024 characters out of `A-Z a-z 0-9 . _ ~ + / = -` and has to be random, for example from a password manager: its length is the only thing that stops guessing. Neither way puts the token into the Compose configuration, the environment of a container or a log. `RANKWISE_ACCESS_TOKEN` has no effect on the stack. It is for running the API from source, and tells `scripts/smoke.sh` and the browser tests the token of a running stack.
+
+Search from the command line. The function `api` is `curl` with the access token, for this and all examples below. It passes the token on standard input, because other users of the computer can see the arguments of a running command. It needs Bash or Zsh:
+
+```sh
+TOKEN="$(docker compose -f deploy/docker-compose.yml exec -T db access-token </dev/null)"
+api() { curl -s --config - "$@" <<<"oauth2-bearer = $TOKEN"; }
 
 # Hybrid search with rank fusion, the default
-curl -s -H "$AUTH" -G http://localhost:8480/api/search \
+api -G http://localhost:8480/api/search \
   --data-urlencode 'q=stop retrying after a maximum number of attempts' -d k=3
 
 # Weighted fusion, 70 % vector
-curl -s -H "$AUTH" -G http://localhost:8480/api/search \
+api -G http://localhost:8480/api/search \
   --data-urlencode 'q=stop retrying after a maximum number of attempts' \
   -d fusion=weighted -d alpha=0.7 -d k=3
 
 # Keyword search only, with a required phrase and an excluded word
-curl -s -H "$AUTH" -G http://localhost:8480/api/search \
+api -G http://localhost:8480/api/search \
   --data-urlencode 'q="exponential backoff" -jitter' -d mode=keyword -d k=3
-```
-
-While `curl` runs, other users of the same computer can see its arguments in the process list, and so the header. If there are any, pass the token on standard input instead, here with Bash:
-
-```sh
-curl -s --config - -G http://localhost:8480/api/search -d q=jitter <<<"oauth2-bearer = $(docker compose -f deploy/docker-compose.yml run --rm -T roles access-token)"
 ```
 
 Add sources of your own, here a repository and a document:
 
 ```sh
 # Both answer 202 with the id of the source
-curl -s -H "$AUTH" http://localhost:8480/api/sources -H 'Content-Type: application/json' \
+api http://localhost:8480/api/sources -H 'Content-Type: application/json' \
   -d '{"kind": "repo", "uri": "https://github.com/sethvargo/go-retry"}'
-curl -s -H "$AUTH" http://localhost:8480/api/sources -F file=@docs/ARCHITECTURE.md
+api http://localhost:8480/api/sources -F file=@docs/ARCHITECTURE.md
 
 # All sources, and the progress of one (use an id returned above)
-curl -s -H "$AUTH" http://localhost:8480/api/sources
-curl -s -H "$AUTH" http://localhost:8480/api/sources/<source-id>/status
+api http://localhost:8480/api/sources
+api http://localhost:8480/api/sources/<source-id>/status
 ```
 
 Compare strategies over the labelled queries of the demo, or use *New experiment* on the page:
 
 ```sh
 # The query sets, with their ids
-curl -s -H "$AUTH" http://localhost:8480/api/eval-sets
+api http://localhost:8480/api/eval-sets
 
 # Start an experiment (answers 202 with its id)
-curl -s -H "$AUTH" http://localhost:8480/api/experiments -H 'Content-Type: application/json' -d '{
+api http://localhost:8480/api/experiments -H 'Content-Type: application/json' -d '{
   "name": "Three modes",
   "eval_set_id": "<eval-set-id>",
   "variants": [
@@ -312,7 +314,7 @@ curl -s -H "$AUTH" http://localhost:8480/api/experiments -H 'Content-Type: appli
   ]}'
 
 # Its progress, and its results when it is done
-curl -s -H "$AUTH" http://localhost:8480/api/experiments/<experiment-id>
+api http://localhost:8480/api/experiments/<experiment-id>
 ```
 
 Stop the stack and delete its data:
@@ -335,8 +337,8 @@ docker compose -f deploy/docker-compose.yml run --rm roles
 
 ```sh
 # API on port 8480
-export RANKWISE_DATABASE_URL="$(docker compose -f deploy/docker-compose.yml run --rm -T roles database-url)"
-export RANKWISE_ACCESS_TOKEN="$(docker compose -f deploy/docker-compose.yml run --rm -T roles access-token)"
+export RANKWISE_DATABASE_URL="$(docker compose -f deploy/docker-compose.yml exec -T db database-url </dev/null)"
+export RANKWISE_ACCESS_TOKEN="$(docker compose -f deploy/docker-compose.yml exec -T db access-token </dev/null)"
 cd backend
 uv sync
 uv run python -m rankwise.embedding.artifacts   # downloads the pinned model into .models/
@@ -346,7 +348,7 @@ uv run uvicorn --factory rankwise.api.app:create_app --port 8480 --loop asyncio:
 
 ```sh
 # Worker
-export RANKWISE_DATABASE_URL="$(docker compose -f deploy/docker-compose.yml run --rm -T roles database-url)"
+export RANKWISE_DATABASE_URL="$(docker compose -f deploy/docker-compose.yml exec -T db database-url </dev/null)"
 cd backend
 uv run rankwise seed-demo   # queues the demo corpus and its experiment
 uv run rankwise worker      # ingests and measures whatever is queued
@@ -421,7 +423,7 @@ npx playwright install --only-shell chromium   # once
 npm run e2e                                    # headless, against the build with a mocked API
 
 # The same tests against a fresh running stack
-export RANKWISE_ACCESS_TOKEN="$(docker compose -f ../deploy/docker-compose.yml run --rm -T roles access-token)"
+export RANKWISE_ACCESS_TOKEN="$(docker compose -f ../deploy/docker-compose.yml exec -T db access-token </dev/null)"
 RANKWISE_WEB_URL=http://127.0.0.1:5480 npm run e2e
 
 docker rm --force --volumes rankwise-test-db
@@ -435,14 +437,14 @@ One workflow, `CI`, runs on pull requests and on pushes to `main`, with a read-o
 
 - **backend:** Ruff, the format check, mypy in strict mode, then all tests against PostgreSQL with pgvector and the real embedding model.
 - **web:** on Node.js 24, ESLint, Prettier, the type check, unit tests, the build and the headless browser tests.
-- **images and smoke test:** checks the shell scripts with ShellCheck and that every image is pinned by its digest, builds the images, starts the whole Compose stack and runs `scripts/smoke.sh`, which signs in and out, waits until the demo corpus is ingested and its experiment is done, then follows a search through Tempo and Prometheus. `scripts/check-isolation.sh` then tries from inside the containers what they must not be able to do.
+- **images and smoke test:** checks the shell scripts with ShellCheck and that every image is pinned by its digest, builds the images, starts the whole Compose stack and runs `scripts/smoke.sh`, which signs in and out, waits until the demo corpus is ingested and its experiment is done, then follows a search through Tempo and Prometheus. `scripts/check-isolation.sh` then tries from inside the containers what they must not be able to do, and `scripts/check-rotation.sh` changes the access token and makes sure that the old one is worthless.
 
 ## Security notes
 
 Rankwise is meant for your own machine. **There is one access token and no accounts:** whoever has it can search everything, add sources and start experiments.
 
-- **Sign-in.** Every address of the API needs the token or a session, apart from the health check, the sign-in itself and the API reference. The token is random, or at least 24 characters that you choose. The browser gets a random session in a cookie that no script can read and that says nothing about the token. After ten wrong tokens in a minute, further wrong ones are refused for a while. The right token always works. Tokens and sessions are in no log, trace or metric.
-- **Cookies know no ports.** A browser sends the cookies of `localhost` to every port of `localhost`. So a page that another program serves there, on an address below `/api`, receives your session if you open it. Open nothing on `localhost` that you do not trust while you are signed in, or use `http://127.0.0.1:5480` for Rankwise: to a browser, that is another host. Such a page cannot change anything in Rankwise by itself, because the API refuses writes that come from another port.
+- **Sign-in.** Every address of the API needs the token or a session, apart from the health check, the sign-in itself and the API reference. The token is random, and one of your own has to be as well. The browser gets a random session in a cookie that no script can read and that says nothing about the token. After ten wrong tokens in a minute, further wrong ones get the answer 429. That is a hint and no protection: every token is still compared, so that nobody can lock you out, and only its length stops guessing. Tokens and sessions are in no log, trace or metric.
+- **Cookies know no ports.** A browser sends the cookies of `localhost` to every port of `localhost`. If you open an address below `/api` of another program there, that program receives your session, and with it full access: it can read everything, add sources and start experiments, until you sign out or the twelve hours are over. The check for requests from other origins does not help, because the program sends them itself and not your browser. Using `http://127.0.0.1:5480` for Rankwise prevents this only if you open the other program as `localhost` and never as `127.0.0.1`, because to a browser those are two hosts. A page that you merely have open on another port, without its program receiving the cookie, cannot change anything in Rankwise.
 - **Loopback only.** Compose binds every port to `127.0.0.1`, also those of Grafana, Prometheus, Tempo and the collector. Those four have no login, so every program and every user of your machine can read the measurements. Nginx accepts only loopback host names and addresses, and the API allows exact host names from `RANKWISE_ALLOWED_HOSTS` (a JSON list). Before anyone else can reach the page, put a reverse proxy with TLS in front, because the token and the session would otherwise cross the network readable.
 - **Database.** The migrations, the API and the worker each have a role of their own, with the rights they need and no superuser among them. Their passwords are made at the first start, and each container can read only its own. The superuser cannot log in over the network.
 - **Networks.** The containers are on separate networks, so the worker cannot reach Grafana or the API, and the web server reaches the API only. The worker alone has a way to the internet, for Git. On Docker Desktop, that way also leads to the ports on your machine.
@@ -506,7 +508,7 @@ rankwise/
 │   ├── database/          PostgreSQL image with the scripts that create the roles and the access token
 │   ├── gateway/           The relay behind the ports on the host
 │   └── observability/     Collector, Prometheus, Tempo, and Grafana with its dashboards
-├── scripts/               smoke.sh and check-isolation.sh for a running stack, and a check that images are pinned
+├── scripts/               smoke.sh, check-isolation.sh and check-rotation.sh for a running stack, and a check that images are pinned
 ├── docs/                  Architecture, search, ingestion, benchmarks, observability, decision records, screenshots
 └── .github/workflows/     CI: backend, web, images and smoke test
 ```
