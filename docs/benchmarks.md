@@ -115,18 +115,19 @@ vector share is the better choice, and it is one click or `fusion=weighted&alpha
 ## Latency
 
 Milliseconds per search inside the search service, without HTTP, with one search at a time. The table is the last of three
-runs on a machine with nothing else running; the spread covers all three.
+runs on a desktop machine with a browser open in the background; the spread covers all three. A first set of three runs was
+discarded, because the machine was busier and the medians of a variant moved by almost 10 ms between its runs.
 
 | Variant | p50 | p95 | p50, three runs | p95, three runs |
 |---|---:|---:|---:|---:|
-| Keyword | 12.8 | 18.9 | 12.7 to 13.1 | 18.5 to 18.9 |
-| Vector | 20.6 | 31.0 | 20.3 to 21.1 | 29.4 to 31.2 |
-| Hybrid RRF | 24.8 | 35.3 | 24.8 to 25.2 | 34.6 to 35.4 |
-| Hybrid weighted 0.3 | 25.3 | 35.8 | 25.3 to 25.9 | 35.8 to 37.0 |
-| Hybrid weighted 0.5 | 24.7 | 34.0 | 24.5 to 24.7 | 33.4 to 34.0 |
-| Hybrid weighted 0.7 | 22.8 | 32.5 | 22.8 to 23.3 | 32.5 to 32.9 |
+| Keyword | 13.3 | 21.9 | 13.3 to 14.4 | 20.5 to 22.5 |
+| Vector | 21.7 | 37.2 | 21.7 to 24.4 | 32.3 to 40.3 |
+| Hybrid RRF | 28.1 | 46.0 | 27.9 to 31.0 | 42.7 to 48.7 |
+| Hybrid weighted 0.3 | 28.7 | 44.4 | 28.7 to 32.2 | 42.5 to 50.4 |
+| Hybrid weighted 0.5 | 28.3 | 43.5 | 28.2 to 31.0 | 39.9 to 49.6 |
+| Hybrid weighted 0.7 | 26.2 | 41.9 | 26.2 to 29.4 | 35.9 to 50.3 |
 
-Hybrid search takes about 2 to 5 ms longer than vector search at the median. It does not add up both sides, because they run at the same time.
+Hybrid search takes about 4 to 8 ms longer than vector search at the median. It does not add up both sides, because they run at the same time.
 
 ### By stage
 
@@ -135,19 +136,19 @@ The same 53 queries sent to `GET /api/search`, five times each after a warm-up p
 
 | Stage | Keyword | Vector | Hybrid RRF | Hybrid weighted 0.7 |
 |---|---:|---:|---:|---:|
-| `embed` | | 5.6 / 9.8 | 6.9 / 13.1 | 6.7 / 12.3 |
-| `keyword` | 2.4 / 4.7 | | 3.9 / 7.8 | 3.8 / 8.1 |
-| `vector` | | 5.4 / 9.3 | 5.4 / 9.1 | 5.4 / 8.7 |
+| `embed` | | 8.8 / 17.4 | 9.6 / 20.0 | 9.2 / 20.6 |
+| `keyword` | 2.9 / 6.2 | | 4.2 / 8.6 | 4.3 / 9.7 |
+| `vector` | | 6.0 / 10.2 | 6.1 / 10.5 | 6.1 / 10.4 |
 | `fuse` | | | 0.1 / 0.2 | 0.2 / 0.2 |
-| `explain` | 6.6 / 9.9 | 5.9 / 11.7 | 8.3 / 13.2 | 6.7 / 11.1 |
-| `total` | 13.1 / 18.4 | 22.6 / 32.9 | 27.0 / 37.7 | 25.7 / 35.4 |
+| `explain` | 7.3 / 12.7 | 6.7 / 13.1 | 9.2 / 16.4 | 7.6 / 13.9 |
+| `total` | 15.0 / 24.4 | 28.1 / 45.7 | 33.7 / 52.9 | 33.2 / 50.2 |
 
-- Over the three runs, the median total was 12.5 to 13.1 ms for keyword, 22.4 to 22.9 for vector, 26.4 to 27.0 for RRF and
-  24.8 to 25.7 for weighted fusion.
+- Over the three runs, the median total was 13.2 to 15.0 ms for keyword, 24.3 to 28.1 for vector, 29.8 to 33.7 for RRF and
+  28.6 to 33.2 for weighted fusion.
 - The stages do not add up to the total. Parsing the query and opening the transactions belong to none of them, and in hybrid mode the
   keyword statement overlaps with the others.
 - Explaining the results takes at least as long as either search statement. The fusion itself costs next to nothing.
-- These totals are up to 3 ms above those of the experiment. They are from another process, which also records a trace and metrics
+- These totals are up to 7 ms above those of the experiment. They are from another process, which also records a trace and metrics
   for each search.
 
 ## Size of the index
@@ -172,11 +173,11 @@ matters for larger corpora, where results become approximate, and nothing on thi
 One experiment runs like this, in the worker:
 
 1. A quality pass sends every query through every variant and scores the first ten results. It also warms the caches up, so its times are not used.
-2. Five timing passes repeat the same searches, one after another. The variants take turns in a rotating order, so a disturbance hits
-   all of them.
+2. Five timing passes repeat the same searches, one after another. The variants take turns in a balanced order, in which each
+   one follows every other one about equally often, so that a disturbance and warm caches favour none of them.
 3. The percentiles cover the 265 times of a variant, 53 queries times five.
 
-That makes 1,908 searches, which took 45 seconds. Labels, formats and rules of the queries are in
+That makes 1,908 searches, which take about a minute. Labels, formats and rules of the queries are in
 [demo/golden](../demo/golden/README.md): they were written by reading the corpus, before there was a search engine to look at. How
 experiments are kept apart from ingestions, and what is stored with them, is in [ARCHITECTURE.md](ARCHITECTURE.md#evaluation).
 
