@@ -290,6 +290,8 @@ async def test_wrong_tokens(client: AsyncClient) -> None:
         (b"[]", "application/json", 422),
         (b"{}", "application/json", 422),
         (b'{"token": 5}', "application/json", 422),
+        (b"[" * 4000, "application/json", 422),
+        (b'{"token": ' + b"[" * 4000, "application/json", 422),
         (b'{"token": "x", "a-secret-in-a-name": 1}', "application/json", 422),
         (b'{"token": "\xff"}', "application/json", 422),
         (b'{"token": "\\ud800"}', "application/json", 422),
@@ -310,21 +312,38 @@ async def test_unreadable_sign_ins(
     assert TOKEN not in response.text
 
 
+@pytest.mark.parametrize("path", ["/api/session", "/api/sources", "/api/experiments"])
+@pytest.mark.parametrize("opening", [b"[", b'{"kind":', b'{"variants":['])
+async def test_deeply_nested_json_is_not_an_internal_error(
+    client: AsyncClient, path: str, opening: bytes
+) -> None:
+    for size in (4_000, 16_000, 60_000):
+        response = await client.post(
+            path,
+            content=opening * (size // len(opening)),
+            headers=AUTHORIZED | {"content-type": "application/json"},
+        )
+        assert response.status_code in (400, 413, 422), size
+
+
 async def test_too_many_wrong_tokens(client: AsyncClient) -> None:
     value = _cookie(await _sign_in(client)).value
     client.cookies.clear()
     for _ in range(MAX_WRONG_TOKENS):
         assert (await _sign_in(client, "wrong")).status_code == 401
 
-    # Also the right one, or the limit would not slow down anyone who guesses.
-    for token in ("wrong", TOKEN):
-        response = await _sign_in(client, token)
+    for _ in range(3):
+        response = await _sign_in(client, "wrong")
         assert response.status_code == 429
         assert response.json()["error"]["code"] == "too_many_attempts"
         assert 0 < int(response.headers["retry-after"]) <= 60
         assert "set-cookie" not in response.headers
 
-    # Whoever is in stays in.
+    # Otherwise any program on the machine could keep everyone from signing in.
+    assert (await _sign_in(client)).status_code == 204
+    client.cookies.clear()
+    # That does not start the count again.
+    assert (await _sign_in(client, "wrong")).status_code == 429
     session = {"Cookie": f"rankwise_session={value}"}
     assert (await client.get("/api/sources", headers=AUTHORIZED)).status_code == 200
     assert (await client.get("/api/sources", headers=session)).status_code == 200

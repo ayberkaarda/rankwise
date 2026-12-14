@@ -53,21 +53,20 @@ async def get_session(request: Request, response: Response) -> SessionState:
 async def sign_in(request: Request) -> Response:
     """Exchange the access token for a session of twelve hours, kept in a cookie.
 
-    Answers 401 `invalid_token` for a wrong token, and 429 `too_many_attempts` after ten of them
-    within a minute.
+    Answers 401 `invalid_token` for a wrong token, and 429 `too_many_attempts` for further wrong
+    ones after ten within a minute. The right token always works.
     """
     authenticator = _authenticator(request)
     token = await _read_token(request)
-    # Before the token is looked at. Otherwise the answer would still tell whether a guess is right.
-    if seconds := authenticator.seconds_until_next_attempt():
-        refusal: Response = error_response(
-            HTTPStatus.TOO_MANY_REQUESTS,
-            "too_many_attempts",
-            "Too many wrong tokens. Try again later",
-        )
-        refusal.headers["Retry-After"] = str(seconds)
-        return refusal
     if not authenticator.is_token(token):
+        if seconds := authenticator.seconds_until_next_attempt():
+            refusal = error_response(
+                HTTPStatus.TOO_MANY_REQUESTS,
+                "too_many_attempts",
+                "Too many wrong tokens. Try again later",
+            )
+            refusal.headers["Retry-After"] = str(seconds)
+            return refusal
         authenticator.note_wrong_token()
         refusal = error_response(
             HTTPStatus.UNAUTHORIZED, "invalid_token", "This is not the access token"
@@ -97,7 +96,8 @@ async def _read_token(request: Request) -> str:
     body = await limited(request, _MAX_BODY_BYTES).body()
     try:
         content = json.loads(body.decode("utf-8"))
-    except ValueError:
+    except (ValueError, RecursionError):
+        # The second one is for a body that nests thousands of levels.
         content = None
     token = content.get("token") if isinstance(content, dict) and len(content) == 1 else None
     if not isinstance(token, str) or not token.isprintable():

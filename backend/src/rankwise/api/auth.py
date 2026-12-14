@@ -84,10 +84,11 @@ class Authenticator:
         self._wrong_tokens.append(self._clock())
 
     def seconds_until_next_attempt(self) -> int:
-        """0 if one may sign in now.
+        """0 if another wrong token would still get the ordinary answer.
 
-        The limit is for all callers together, because behind a proxy they all look the same. It is
-        for signing in only. A request that carries the right token or a session always works.
+        The limit is for all callers together, because behind a proxy they all look the same. So it
+        must never stand in the way of the right token: any program on the machine could use it to
+        keep everyone out. What makes guessing hopeless is the length of the token.
         """
         if len(self._wrong_tokens) < MAX_WRONG_TOKENS:
             return 0
