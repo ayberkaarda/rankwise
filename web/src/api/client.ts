@@ -33,6 +33,13 @@ export class ApiError extends Error {
     this.code = code;
     this.status = status;
   }
+
+  /** Asking again cannot help: the request or the answer itself is wrong. */
+  get isFinal(): boolean {
+    if (this.code === 'invalid_response') return true;
+    const { status } = this;
+    return status !== null && status >= 400 && status < 500 && ![408, 425, 429].includes(status);
+  }
 }
 
 async function request<Schema extends v.GenericSchema>(
