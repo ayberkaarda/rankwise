@@ -203,6 +203,8 @@ class IsolatedChunker:
                 self.close()
                 raise InterruptedFileError(_UNUSABLE) from None
         if not isinstance(reply, wire.Ready):
+            if isinstance(reply, wire.Rejected):
+                logger.error("the parser process refused to start: %s", reply.cause)
             self.close()
             raise InterruptedFileError(_UNUSABLE)
         return child

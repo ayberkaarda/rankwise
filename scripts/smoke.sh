@@ -85,7 +85,7 @@ count_searches() {
 word="smokeprobe$RANDOM$RANDOM"
 
 check_telemetry() {
-  local stage trace_id trace before missing deadline=$((SECONDS + wait_seconds))
+  local stage trace_id trace before count missing deadline=$((SECONDS + wait_seconds))
   before="$(count_searches)"
   trace_id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
   curl --silent --show-error --fail --max-time 10 --output /dev/null \
@@ -106,8 +106,11 @@ check_telemetry() {
   [[ "$trace" != *"$word"* ]] || fail "the trace of a search contains its query"
   pass "a search is traced with all of its stages: $trace_id"
 
-  until (($(count_searches) > before)); do
+  # After a restart of the API, the count before can be that of the old process, and the new one can
+  # reach the same number. One more search per round tells them apart.
+  until count="$(count_searches)" && ((count > 0 && count != before)); do
     ((SECONDS < deadline)) || fail "the search was not counted in Prometheus"
+    curl --silent --max-time 10 --output /dev/null "$web_url/api/search?q=retry+$word&mode=hybrid" || true
     sleep 1
   done
   pass "the stages of a search are measured in Prometheus"

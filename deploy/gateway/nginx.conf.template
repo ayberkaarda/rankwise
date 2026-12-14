@@ -1,0 +1,38 @@
+# Passes TCP connections on from the published ports to the services.
+pid /tmp/nginx.pid;
+error_log stderr warn;
+worker_processes 1;
+
+events {
+    worker_connections 1024;
+}
+
+stream {
+    # With a variable, names are looked up for each connection. So a service may be missing or start
+    # later, and the database can run alone.
+    resolver 127.0.0.11 valid=5s ipv6=off;
+
+    map $server_port $service {
+        5480  web:8080;
+        8480  api:8000;
+        55480 db:5432;
+        3480  grafana:3000;
+        9480  prometheus:9090;
+        3482  tempo:3200;
+        4480  otel-collector:4318;
+    }
+
+    server {
+        listen ${ADDRESS}:5480;
+        listen ${ADDRESS}:8480;
+        listen ${ADDRESS}:55480;
+        listen ${ADDRESS}:3480;
+        listen ${ADDRESS}:9480;
+        listen ${ADDRESS}:3482;
+        listen ${ADDRESS}:4480;
+        proxy_connect_timeout 5s;
+        # Idle connections of a database pool should survive.
+        proxy_timeout 1h;
+        proxy_pass $service;
+    }
+}

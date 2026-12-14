@@ -1,19 +1,26 @@
 """The process that reads untrusted files: `python -I -m rankwise.ingest.parser_process OPTIONS`.
 
 It gets paths and contents on standard input and answers on standard output, as `wire` defines it.
-It has no credentials, starts no processes and creates no files.
+On Linux it cannot do anything else: see `sandbox`.
 """
 
 import contextlib
+import encodings
+import importlib
 import json
 import logging
 import os
+import pkgutil
 import sys
+from types import ModuleType
 from typing import IO
+
+import pypdf
 
 from rankwise.ingest import wire
 from rankwise.ingest.errors import UnusableFileError
 from rankwise.ingest.formats import ChunkingOptions, chunk_file
+from rankwise.ingest.sandbox import SandboxError, restrict_process
 
 _MEMORY_LIMIT_BYTES = 1024**3
 # Distinguishes a process that gave up for lack of memory from one that crashed.
@@ -30,6 +37,16 @@ def _limit_resources() -> None:
         # If the container runs out of memory, this process has to go and not the worker.
         with contextlib.suppress(OSError), open("/proc/self/oom_score_adj", "w") as file:
             file.write("1000")
+
+
+def _load_everything() -> None:
+    """Import now what the parsers would import once a file needs it, when it is too late."""
+    packages: tuple[ModuleType, ...] = (pypdf, encodings)
+    for package in packages:
+        for module in pkgutil.walk_packages(package.__path__, f"{package.__name__}."):
+            # Some need an optional package, and some codecs exist on Windows only.
+            with contextlib.suppress(ImportError):
+                importlib.import_module(module.name)
 
 
 def _answer(sink: IO[bytes], path: str, data: bytes, options: ChunkingOptions) -> None:
@@ -87,7 +104,15 @@ def main() -> None:
     sink = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
     logging.disable(logging.CRITICAL)
+    _load_everything()
     _limit_resources()
+    try:
+        restrict_process()
+    except SandboxError as error:
+        # Better no result than an unrestricted parser. The worker puts the cause into its log.
+        wire.write_reply(sink, wire.Rejected(message="No sandbox", cause=str(error)[:200]))
+        sink.flush()
+        return
 
     wire.write_reply(sink, wire.Ready())
     sink.flush()

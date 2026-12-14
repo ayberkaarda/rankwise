@@ -15,6 +15,7 @@ DEMO_CORPUS = Path(__file__).parents[3] / "demo" / "corpus"
 # fingerprint, so a new one fails the test below until it is on one of the two sides.
 WITHOUT_EFFECT = {
     "database_url",
+    "database_password_file",
     "embedding_model_dir",
     "health_timeout_seconds",
     "log_level",

@@ -77,17 +77,51 @@ neither inverse document frequency nor the average document length.
 
 ```mermaid
 flowchart LR
-  B["Browser"] -->|":5480"| W["web<br/>nginx, static files"]
+  B["Browser"] -->|":5480"| P["gateway-app<br/>passes ports on"] --> W["web<br/>nginx, static files"]
   W -->|"/api"| A["api<br/>FastAPI, embedding model in the image"]
-  M["migrate<br/>alembic upgrade head, then exits"] --> D[("db<br/>PostgreSQL 16 + pgvector")]
+  R["roles<br/>creates roles and passwords,<br/>then exits"] -->|"socket"| D
+  M["migrate<br/>alembic upgrade head, grants rights,<br/>then exits"] --> D[("db<br/>PostgreSQL 16 + pgvector")]
   A --> D
   S["seed<br/>queues the demo corpus and experiment,<br/>then exits"] --> D
   K["worker<br/>ingests sources, runs experiments"] --> D
   K -->|"https"| G["public Git hosts"]
 ```
 
-Compose starts `db`, waits until it is healthy, runs `migrate`, and starts `api` only after the
-migration succeeded. `web` waits for a healthy `api`. No container runs as root.
+Compose starts `db`, waits until it is healthy, runs `roles` and `migrate`, and starts `api` only after
+the migration succeeded. `web` waits for a healthy `api`. No container runs as root.
+
+**Roles.** `roles` is the only one that works as the superuser. It gets in through the Unix socket of the
+database, which is a volume that no other container has, and it has no network. At the first start it makes
+three passwords, each in a volume of its own. The services get them as files, never as environment
+variables.
+
+| Role | Used by | Rights |
+|---|---|---|
+| `rankwise` | `roles` | Superuser. It has no password, so it cannot log in over the network |
+| `rankwise_owner` | `migrate`, `seed` | Owns the tables. Both run before the start and read only files of the image |
+| `rankwise_api` | `api` | Reads everything, adds and changes sources, adds experiments |
+| `rankwise_worker` | `worker` | Reads what it processes, replaces chunks, updates jobs, adds results |
+
+`rankwise/db/access.py` lists the rights of the last two, and `rankwise grant-access` gives them after
+every migration. The worker refreshes the statistics of the chunks through a function of the owner, because
+PostgreSQL 16 reserves `ANALYZE` for it. On a volume of an earlier version, `roles` hands the tables to the
+owner and removes the fixed password of that version.
+
+**Networks.** A service shares a network only with those it talks to.
+
+| Network | Members | Way out |
+|---|---|---|
+| `web` | `web`, `api`, `gateway-app` | no |
+| `api` | `api`, `db`, `otel-collector`, `migrate`, `seed`, both gateways | no |
+| `worker` | `worker`, `db`, `otel-collector` | no |
+| `observability` | `otel-collector`, `prometheus`, `tempo`, `grafana`, `gateway-ops` | no |
+| `outside` | `worker`, both gateways, which cannot reach each other here | yes |
+
+Docker publishes no ports from networks without a way out, so the two gateways do it for all. They pass TCP
+connections on and listen in `outside` only, so nobody gets from one network to another through them. Two
+things stay open. The collector and the database can reach each other. And on Docker Desktop, the worker can
+use its way out to reach the ports on the host. `scripts/check-isolation.sh` tries all of this on a running
+stack.
 
 `GET /api/health` answers 200 when the database is at the migration this code was built for and the
 embedding model passed a real inference at startup. Otherwise it answers 503. That response
@@ -151,11 +185,16 @@ limit of its container allows for.
 | Code execution through a repository | The commit is fetched into an empty bare repository and read from the object database. Nothing is checked out, so hooks, filters, submodules and symbolic links have no effect |
 | Huge repositories, or trees that repeat themselves | Limits on time, download size, tree entries, files and text. On Linux, the memory and file size of each Git process are limited by the system |
 | Files that stall or crash a parser | Each file is parsed in a child process with a memory limit and one deadline from sending the file to the last byte of the reply |
-| Files that take the parser over | The process has no credentials, cannot read those of the worker, and cannot start processes or write files. Its replies are JSON that is limited in size and checked field by field. It does still have network access |
+| Files that take the parser over | Before the first file, the process applies a seccomp filter to itself, which lets about forty system calls through: memory, reading and writing its two pipes, the clock, and ending. It cannot open sockets or files, start programs, or signal other processes. If the filter cannot be applied, nothing is parsed. Its replies are JSON that is limited in size and checked field by field |
+| A worker or an API that is taken over | Neither is a superuser or owns a table, each knows the password of its own role only, and they are on separate networks |
 | Small files that expand | Limits on PDF pages, on the text repeated between chunks, and on chunks per source |
 | Large or many uploads | The body is counted while it arrives and refused at the limit. The queue and the stored bytes are limited |
 | A worker that takes the machine down | Compose limits its memory, its processes and its `/tmp` |
 | Leaking internals | Only prepared messages reach the user. Causes go to the log |
+
+The seccomp filter needs Linux, on x86-64 or 64-bit ARM. All containers have that, also those of Docker Desktop.
+When the worker runs from source on Windows or macOS, the parser process starts with an empty environment and has
+its deadline, but could read the files of the user and use the network.
 
 ## Evaluation
 

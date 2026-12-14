@@ -1,4 +1,4 @@
-"""Command line entry point: `rankwise worker`, `rankwise seed-demo` and `rankwise load-golden`."""
+"""Command line entry point: `rankwise worker`, `seed-demo`, `load-golden` and `grant-access`."""
 
 import argparse
 import asyncio
@@ -56,6 +56,20 @@ def _read_golden(file: Path) -> "GoldenSet":
         sys.exit(f"{file}: {error}")
 
 
+def _grant_access(settings: Settings) -> None:
+    from sqlalchemy import create_engine as create_sync_engine
+
+    from rankwise.db.access import grant_access
+
+    engine = create_sync_engine(settings.database_url)
+    try:
+        with engine.begin() as connection:
+            grant_access(connection)
+    finally:
+        engine.dispose()
+    print("the API and the worker have their rights")
+
+
 async def _worker(settings: Settings) -> None:
     # Loads the model runtime, which the other commands do not need.
     from rankwise.ingest.worker import run_worker
@@ -77,6 +91,9 @@ def main(arguments: Sequence[str] | None = None) -> None:
     commands.add_parser(
         "seed-demo", help="queue the bundled demo corpus with its golden set and experiment"
     )
+    commands.add_parser(
+        "grant-access", help="give the database roles of the API and the worker their rights"
+    )
     load = commands.add_parser("load-golden", help="store a golden set for a source")
     load.add_argument("file", type=Path, help="YAML file, see demo/golden/README.md")
     load.add_argument("--source", required=True, help="name of the source with the relevant chunks")
@@ -89,6 +106,8 @@ def main(arguments: Sequence[str] | None = None) -> None:
             _run(_worker(settings))
         case "seed-demo":
             _run(_seed_demo(settings))
+        case "grant-access":
+            _grant_access(settings)
         case "load-golden":
             _run(_load_golden(settings, options.file, options.source))
 

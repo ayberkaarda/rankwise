@@ -3,6 +3,7 @@ from typing import Self
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import make_url
 
 _MIB = 1024 * 1024
 
@@ -15,8 +16,10 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix="RANKWISE_", extra="ignore")
 
-    # The default matches the database published by deploy/docker-compose.yml.
-    database_url: str = "postgresql+psycopg://rankwise:rankwise@127.0.0.1:55480/rankwise"
+    # Without a password, which is different in every installation.
+    database_url: str = "postgresql+psycopg://rankwise_owner@127.0.0.1:55480/rankwise"
+    # A file with the password, which then is in no environment variable. It is added to the URL.
+    database_password_file: Path | None = None
     embedding_model_dir: Path = Path(".models/bge-small-en-v1.5")
     health_timeout_seconds: float = Field(default=3.0, gt=0)
     log_level: str = "INFO"
@@ -53,6 +56,14 @@ class Settings(BaseSettings):
 
     # Experiments that may wait or run at a time.
     max_unfinished_experiments: int = Field(default=20, gt=0)
+
+    @model_validator(mode="after")
+    def _add_database_password(self) -> Self:
+        if self.database_password_file is not None:
+            password = self.database_password_file.read_text(encoding="utf-8").strip()
+            url = make_url(self.database_url).set(password=password)
+            self.database_url = url.render_as_string(hide_password=False)
+        return self
 
     @model_validator(mode="after")
     def _check_overlap(self) -> Self:

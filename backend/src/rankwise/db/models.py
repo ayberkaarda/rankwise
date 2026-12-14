@@ -31,7 +31,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from rankwise.embedding.artifacts import EMBEDDING_DIMENSIONS
 
 # The Alembic head that these models describe. Every new migration must update it.
-SCHEMA_REVISION = "0003"
+SCHEMA_REVISION = "0004"
 
 
 class SourceKind(StrEnum):

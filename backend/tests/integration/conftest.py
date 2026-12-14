@@ -1,7 +1,8 @@
 """Integration tests run against a real PostgreSQL with pgvector.
 
-RANKWISE_TEST_DATABASE_URL names a server on which the user may create databases. Every test gets
-databases of its own, so tests never see each other's rows. A missing URL is a failure, not a skip.
+RANKWISE_TEST_DATABASE_URL names a server and a superuser on it, because the tests create databases,
+roles and the extension. Every test gets databases of its own, so tests never see each other's rows.
+A missing URL is a failure, not a skip.
 """
 
 import os
@@ -45,9 +46,8 @@ def server_url() -> str:
     url = os.environ.get("RANKWISE_TEST_DATABASE_URL")
     if not url:
         pytest.fail(
-            "RANKWISE_TEST_DATABASE_URL is not set. Start PostgreSQL with "
-            "`docker compose -f deploy/docker-compose.yml up -d db` and see README.md, "
-            "or run only `pytest tests/unit`."
+            "RANKWISE_TEST_DATABASE_URL is not set. See `Running tests` in README.md for a "
+            "PostgreSQL to run them on, or run only `pytest tests/unit`."
         )
     return url
 

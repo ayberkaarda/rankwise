@@ -100,7 +100,8 @@ class ExperimentRunner:
         async with self._engine.begin() as connection:
             # A run often starts seconds after the ingestion. Statistics that arrive in the middle
             # could change the query plans, and with them latency and approximate results.
-            await connection.execute(text("ANALYZE chunk"))
+            # The function has the rights for it, which the worker itself has not.
+            await connection.execute(text("SELECT analyze_chunk()"))
         progress = _Progress(self._queue, claim, plan)
 
         # It warms the caches up too, so its latencies are not used. The responses hold the text of

@@ -296,13 +296,21 @@ Stop the stack and delete its data:
 docker compose -f deploy/docker-compose.yml down --volumes
 ```
 
+**Coming from an earlier version?** Start the stack as above. Its data stays: the tables go to their new owner, and the old fixed password `rankwise` stops working. The way back is closed, because earlier versions need that password. If Docker says that all its address pools are in use, `docker network prune` removes the networks that nothing uses.
+
 ### Running from source
 
 Needs [uv](https://docs.astral.sh/uv/), Node.js 24, Git and Docker for the database. Each block runs in its own terminal, from the root of the repository.
 
 ```sh
+# PostgreSQL on port 55480, and its roles
+docker compose -f deploy/docker-compose.yml up --build --detach --wait db gateway-ops
+docker compose -f deploy/docker-compose.yml run --rm roles
+```
+
+```sh
 # API on port 8480
-docker compose -f deploy/docker-compose.yml up --detach --wait db
+export RANKWISE_DATABASE_URL="$(docker compose -f deploy/docker-compose.yml run --rm -T roles database-url)"
 cd backend
 uv sync
 uv run python -m rankwise.embedding.artifacts   # downloads the pinned model into .models/
@@ -312,6 +320,7 @@ uv run uvicorn --factory rankwise.api.app:create_app --port 8480 --loop asyncio:
 
 ```sh
 # Worker
+export RANKWISE_DATABASE_URL="$(docker compose -f deploy/docker-compose.yml run --rm -T roles database-url)"
 cd backend
 uv run rankwise seed-demo   # queues the demo corpus and its experiment
 uv run rankwise worker      # ingests and measures whatever is queued
@@ -324,7 +333,7 @@ npm ci
 npm run dev
 ```
 
-The `--loop` option is needed on Windows only, where psycopg cannot use the default event loop. The settings are listed in [docs/search.md](docs/search.md#settings) and [docs/ingestion.md](docs/ingestion.md#limits-and-settings).
+The password of the database is different in every installation, and `database-url` prints the address with it. From source, both processes work as the owner of the tables, and outside Linux the parser process has no sandbox ([Security notes](#security-notes)). The `--loop` option is needed on Windows only, where psycopg cannot use the default event loop. The settings are listed in [docs/search.md](docs/search.md#settings) and [docs/ingestion.md](docs/ingestion.md#limits-and-settings).
 
 ## Observability
 
@@ -368,13 +377,14 @@ Scores by kind of query, the time of each stage, index sizes, the procedure and 
 ## Running tests
 
 ```sh
-docker compose -f deploy/docker-compose.yml up --detach --wait db
+docker run --detach --name rankwise-test-db --env POSTGRES_PASSWORD=postgres \
+  --publish 127.0.0.1:55481:5432 pgvector/pgvector:pg16
 
 cd backend
 uv sync
 uv run python -m rankwise.embedding.artifacts   # once
 uv run ruff check && uv run ruff format --check && uv run mypy
-export RANKWISE_TEST_DATABASE_URL=postgresql+psycopg://rankwise:rankwise@127.0.0.1:55480/rankwise
+export RANKWISE_TEST_DATABASE_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:55481/postgres
 uv run pytest                # all tests
 uv run pytest tests/unit     # needs neither the database nor the model
 
@@ -384,9 +394,11 @@ npm run lint && npm run format:check && npm run typecheck && npm test && npm run
 npx playwright install --only-shell chromium   # once
 npm run e2e                                    # headless, against the build with a mocked API
 RANKWISE_WEB_URL=http://127.0.0.1:5480 npm run e2e   # the same tests against a fresh running stack
+
+docker rm --force --volumes rankwise-test-db
 ```
 
-The integration tests create and drop their own databases on that server, and fail when the variable is missing. A few tests of system limits run on Linux only and are skipped elsewhere.
+The integration tests create and drop their own databases and roles on that server, which needs a superuser and therefore is not the one of the stack. They fail when the variable is missing. A few tests of system limits run on Linux only and are skipped elsewhere.
 
 ## CI
 
@@ -394,16 +406,19 @@ One workflow, `CI`, runs on pull requests and on pushes to `main`, with a read-o
 
 - **backend:** Ruff, the format check, mypy in strict mode, then all tests against PostgreSQL with pgvector and the real embedding model.
 - **web:** on Node.js 24, ESLint, Prettier, the type check, unit tests, the build and the headless browser tests.
-- **images and smoke test:** checks the shell scripts with ShellCheck, builds the images, starts the whole Compose stack and runs `scripts/smoke.sh`, which waits until the demo corpus is ingested and its experiment is done, then follows a search through Tempo and Prometheus.
+- **images and smoke test:** checks the shell scripts with ShellCheck, builds the images, starts the whole Compose stack and runs `scripts/smoke.sh`, which waits until the demo corpus is ingested and its experiment is done, then follows a search through Tempo and Prometheus. `scripts/check-isolation.sh` then tries from inside the containers what they must not be able to do.
 
 ## Security notes
 
 Rankwise is meant for your own machine. **There is no sign-in:** whoever reaches the port can search everything, add sources and start experiments.
 
-- **Loopback only.** Compose binds every port to `127.0.0.1`, also those of Grafana, Prometheus, Tempo and the collector, which have no login either. The database password is a fixed demo value, and the services connect as a superuser. Change both, and put a reverse proxy with authentication in front before anyone else can reach it.
+- **Loopback only.** Compose binds every port to `127.0.0.1`, also those of Grafana, Prometheus, Tempo and the collector, which have no login either. Put a reverse proxy with authentication in front before anyone else can reach it.
+- **Database.** The migrations, the API and the worker each have a role of their own, with the rights they need and no superuser among them. Their passwords are made at the first start, and each container can read only its own. The superuser cannot log in over the network.
+- **Networks.** The containers are on separate networks, so the worker cannot reach Grafana or the API, and the web server reaches the API only. The worker alone has a way to the internet, for Git. On Docker Desktop, that way also leads to the ports on your machine.
+- **Containers.** None runs as root. The API, the worker, the web server and the database have no capabilities, a read-only file system and limits on processes, the first three also on memory.
 - **Repository addresses.** Only `https` to a public host name, without credentials. Every resolved address must be public, and Git is pinned to the addresses that were checked, so a second DNS answer cannot lead it to an internal service. Redirects are refused.
 - **Repository content.** The commit is read from a bare repository. Nothing is checked out, so hooks, filters, submodules and symbolic links have no effect.
-- **Files.** Each one is parsed in a child process without credentials, with a deadline and a memory limit of 1 GiB on Linux. It still has network access.
+- **Files.** Each one is parsed in a child process without credentials, with a deadline. On Linux, and so in the containers, it has a memory limit of 1 GiB, and a seccomp filter leaves it nothing but computing: no network, no files, no other processes. On Windows and macOS, when run from source, it has neither the limit nor the filter.
 - **Page.** Search results show text from any repository, so the Content Security Policy lets the page load and run only its own files.
 - **Telemetry.** Metrics, traces and logs contain no query, document text, file name or URL, and they stay in the stack.
 - **Limits.** Uploads, downloads, files, text, chunks, waiting jobs and the time of a search are all bounded ([Limits and settings](docs/ingestion.md#limits-and-settings)).
@@ -455,8 +470,10 @@ rankwise/
 │   ├── corpus/            Pinned files of fourteen open source projects, each under its own licence
 │   └── golden/            53 queries with hand-labelled answers over that corpus
 ├── deploy/                Compose file, Dockerfiles and the nginx configuration
+│   ├── database/          PostgreSQL image with the script that creates the roles
+│   ├── gateway/           The relay behind the ports on the host
 │   └── observability/     Collector, Prometheus, Tempo, and Grafana with its dashboards
-├── scripts/               smoke.sh for a running stack
+├── scripts/               smoke.sh and check-isolation.sh for a running stack
 ├── docs/                  Architecture, search, ingestion, benchmarks, observability, decision records, screenshots
 └── .github/workflows/     CI: backend, web, images and smoke test
 ```

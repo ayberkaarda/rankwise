@@ -296,13 +296,21 @@ Yığını durdurup verilerini silin:
 docker compose -f deploy/docker-compose.yml down --volumes
 ```
 
+**Eski bir sürümden mi geliyorsunuz?** Yığını yukarıdaki gibi başlatın. Veriler korunur: tablolar yeni sahibine geçer ve eski sabit parola `rankwise` geçersiz olur. Geri dönüş yoktur, çünkü eski sürümler o parolaya ihtiyaç duyar. Docker bütün adres havuzlarının dolu olduğunu söylerse `docker network prune` kullanılmayan ağları siler.
+
 ### Kaynaktan çalıştırma
 
 [uv](https://docs.astral.sh/uv/), Node.js 24, Git ve veritabanı için Docker gerekir. Her blok, deponun kökünden başlayarak kendi terminalinde çalışır.
 
 ```sh
+# PostgreSQL on port 55480, and its roles
+docker compose -f deploy/docker-compose.yml up --build --detach --wait db gateway-ops
+docker compose -f deploy/docker-compose.yml run --rm roles
+```
+
+```sh
 # API on port 8480
-docker compose -f deploy/docker-compose.yml up --detach --wait db
+export RANKWISE_DATABASE_URL="$(docker compose -f deploy/docker-compose.yml run --rm -T roles database-url)"
 cd backend
 uv sync
 uv run python -m rankwise.embedding.artifacts   # downloads the pinned model into .models/
@@ -312,6 +320,7 @@ uv run uvicorn --factory rankwise.api.app:create_app --port 8480 --loop asyncio:
 
 ```sh
 # Worker
+export RANKWISE_DATABASE_URL="$(docker compose -f deploy/docker-compose.yml run --rm -T roles database-url)"
 cd backend
 uv run rankwise seed-demo   # queues the demo corpus and its experiment
 uv run rankwise worker      # ingests and measures whatever is queued
@@ -324,7 +333,7 @@ npm ci
 npm run dev
 ```
 
-`--loop` seçeneği yalnızca Windows'ta gerekir; psycopg orada varsayılan olay döngüsünü kullanamaz. Ayarlar [docs/search.md](docs/search.md#settings) ve [docs/ingestion.md](docs/ingestion.md#limits-and-settings) dosyalarında listelenir.
+Veritabanı parolası her kurulumda farklıdır; `database-url` adresi parolasıyla birlikte yazar. Kaynaktan çalışırken iki süreç de tabloların sahibi olan rolle bağlanır ve Linux dışında ayrıştırma sürecinin sandbox'ı yoktur ([Güvenlik notları](#güvenlik-notları)). `--loop` seçeneği yalnızca Windows'ta gerekir; psycopg orada varsayılan olay döngüsünü kullanamaz. Ayarlar [docs/search.md](docs/search.md#settings) ve [docs/ingestion.md](docs/ingestion.md#limits-and-settings) dosyalarında listelenir.
 
 ## Gözlemlenebilirlik
 
@@ -368,13 +377,14 @@ Sorgu türüne göre puanlar, her aşamanın süresi, indeks boyutları, yöntem
 ## Testleri çalıştırma
 
 ```sh
-docker compose -f deploy/docker-compose.yml up --detach --wait db
+docker run --detach --name rankwise-test-db --env POSTGRES_PASSWORD=postgres \
+  --publish 127.0.0.1:55481:5432 pgvector/pgvector:pg16
 
 cd backend
 uv sync
 uv run python -m rankwise.embedding.artifacts   # once
 uv run ruff check && uv run ruff format --check && uv run mypy
-export RANKWISE_TEST_DATABASE_URL=postgresql+psycopg://rankwise:rankwise@127.0.0.1:55480/rankwise
+export RANKWISE_TEST_DATABASE_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:55481/postgres
 uv run pytest                # all tests
 uv run pytest tests/unit     # needs neither the database nor the model
 
@@ -384,9 +394,11 @@ npm run lint && npm run format:check && npm run typecheck && npm test && npm run
 npx playwright install --only-shell chromium   # once
 npm run e2e                                    # headless, against the build with a mocked API
 RANKWISE_WEB_URL=http://127.0.0.1:5480 npm run e2e   # the same tests against a fresh running stack
+
+docker rm --force --volumes rankwise-test-db
 ```
 
-Entegrasyon testleri o sunucuda kendi veritabanlarını oluşturup siler; değişken tanımlı değilse başarısız olur. Sistem sınırlarını deneyen birkaç test yalnızca Linux'ta çalışır, diğer sistemlerde atlanır.
+Entegrasyon testleri o sunucuda kendi veritabanlarını ve rollerini oluşturup siler. Bunun için superuser gerekir; bu yüzden yığının veritabanı kullanılmaz. Değişken tanımlı değilse testler başarısız olur. Sistem sınırlarını deneyen birkaç test yalnızca Linux'ta çalışır, diğer sistemlerde atlanır.
 
 ## CI
 
@@ -394,16 +406,19 @@ Tek bir workflow, `CI`, pull request'lerde ve `main` dalına yapılan push'larda
 
 - **backend:** Ruff, biçim denetimi, katı modda mypy; ardından pgvector'lü PostgreSQL ve gerçek embedding modeliyle bütün testler.
 - **web:** Node.js 24 üzerinde ESLint, Prettier, tip denetimi, birim testleri, derleme ve headless tarayıcı testleri.
-- **images and smoke test:** kabuk betiklerini ShellCheck ile denetler, imajları derler, bütün Compose yığınını başlatır ve `scripts/smoke.sh` betiğini çalıştırır; betik demo derlemi içe alınıp deneyi bitene kadar bekler, sonra bir aramayı Tempo ve Prometheus'ta izler.
+- **images and smoke test:** kabuk betiklerini ShellCheck ile denetler, imajları derler, bütün Compose yığınını başlatır ve `scripts/smoke.sh` betiğini çalıştırır; betik demo derlemi içe alınıp deneyi bitene kadar bekler, sonra bir aramayı Tempo ve Prometheus'ta izler. Ardından `scripts/check-isolation.sh`, container'ların yapamaması gerekenleri içeriden dener.
 
 ## Güvenlik notları
 
 Rankwise kendi makinenizde çalışmak için tasarlandı. **Giriş ekranı yoktur:** porta ulaşan herkes her şeyde arama yapabilir, kaynak ekleyebilir ve deney başlatabilir.
 
-- **Yalnızca loopback.** Compose bütün portları `127.0.0.1` adresine bağlar; kendi giriş ekranları olmayan Grafana, Prometheus, Tempo ve collector da buna dahildir. Veritabanı parolası sabit bir demo değeridir ve servisler superuser olarak bağlanır. Başka biri erişebilmeden önce ikisini de değiştirin ve öne kimlik doğrulaması yapan bir reverse proxy koyun.
+- **Yalnızca loopback.** Compose bütün portları `127.0.0.1` adresine bağlar; kendi giriş ekranları olmayan Grafana, Prometheus, Tempo ve collector da buna dahildir. Başka biri erişebilmeden önce öne kimlik doğrulaması yapan bir reverse proxy koyun.
+- **Veritabanı.** Migration'ların, API'nin ve worker'ın ayrı birer rolü vardır; her rol yalnızca ihtiyaç duyduğu haklara sahiptir ve hiçbiri superuser değildir. Parolalar ilk başlatmada üretilir ve her container yalnızca kendi parolasını okuyabilir. Superuser ağ üzerinden giriş yapamaz.
+- **Ağlar.** Container'lar ayrı ağlardadır: worker Grafana'ya ve API'ye, web sunucusu ise API dışında hiçbir şeye ulaşamaz. İnternete yalnızca worker, Git için çıkabilir. Docker Desktop'ta bu çıkış, makinenizdeki portlara da ulaşır.
+- **Container'lar.** Hiçbiri root olarak çalışmaz. API, worker, web sunucusu ve veritabanı capability'siz ve salt okunur dosya sistemiyle çalışır; süreç sayıları, ilk üçünde ayrıca bellek sınırlıdır.
 - **Depo adresleri.** Yalnızca genel bir host adına `https` ile, kimlik bilgisi olmadan. Çözümlenen her adres genel olmalıdır ve Git denetlenen adreslere sabitlenir; böylece ikinci bir DNS yanıtı onu iç ağdaki bir servise yönlendiremez. Yönlendirmeler reddedilir.
 - **Depo içeriği.** Commit, çalışma dizini olmayan (bare) bir depodan okunur. Hiçbir dosya diske açılmaz; bu yüzden hook'ların, filtrelerin, submodule'lerin ve sembolik bağların etkisi olmaz.
-- **Dosyalar.** Her biri, kimlik bilgisi taşımayan bir alt süreçte, süre sınırıyla ve Linux'ta 1 GiB bellek sınırıyla ayrıştırılır. Bu sürecin ağ erişimi ise hâlâ vardır.
+- **Dosyalar.** Her biri, kimlik bilgisi taşımayan bir alt süreçte, süre sınırıyla ayrıştırılır. Linux'ta, yani container'larda, bu sürecin 1 GiB bellek sınırı vardır ve bir seccomp filtresi ona hesaplama dışında bir şey bırakmaz: ağ, dosya ve başka süreçler kapalıdır. Windows ve macOS'ta kaynaktan çalıştırıldığında ne bu sınır ne de filtre vardır.
 - **Sayfa.** Arama sonuçları herhangi bir depodan gelen metni gösterir; bu yüzden Content Security Policy sayfanın yalnızca kendi dosyalarını yükleyip çalıştırmasına izin verir.
 - **Telemetri.** Metriklere, trace'lere ve loglara sorgu, belge metni, dosya adı ya da URL girmez; hepsi yığının içinde kalır.
 - **Sınırlar.** Yüklemeler, indirmeler, dosyalar, metin, parçalar, bekleyen işler ve bir aramanın süresi sınırlıdır ([Limits and settings](docs/ingestion.md#limits-and-settings)).
@@ -455,8 +470,10 @@ rankwise/
 │   ├── corpus/            On dört açık kaynak projeden sabitlenmiş dosyalar, her biri kendi lisansıyla
 │   └── golden/            Bu derlem için yanıtları elle etiketlenmiş 53 sorgu
 ├── deploy/                Compose dosyası, Dockerfile'lar ve nginx yapılandırması
+│   ├── database/          Rolleri oluşturan betikle birlikte PostgreSQL imajı
+│   ├── gateway/           Makinedeki portların arkasındaki aktarıcı
 │   └── observability/     Collector, Prometheus, Tempo ve dashboard'larıyla Grafana
-├── scripts/               Çalışan bir yığın için smoke.sh
+├── scripts/               Çalışan bir yığın için smoke.sh ve check-isolation.sh
 ├── docs/                  Mimari, arama, içe alma, benchmark'lar, gözlemlenebilirlik, karar kayıtları, ekran görüntüleri
 └── .github/workflows/     CI: backend, web, imajlar ve smoke testi
 ```
