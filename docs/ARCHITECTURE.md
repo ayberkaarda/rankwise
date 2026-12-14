@@ -94,9 +94,9 @@ deliberately keeps the health body instead of the `{"error": ...}` format of eve
 because the body names the part that failed.
 
 `seed` queues the bundled demo corpus after the migration, stores its golden set and queues one
-experiment over the default variants. `worker` starts after `seed`. Seeding again on the next start is
-harmless: an unchanged source is not ingested twice, an unchanged golden set is not stored twice, and
-the experiment is queued once per version of the golden set.
+experiment over the default variants. `worker` starts after `seed`. Seeding again on the next start does
+nothing as long as the corpus, the chunking settings and the golden set are the same. The experiment is
+queued once per version of the golden set.
 
 ## Ingestion
 
@@ -175,14 +175,23 @@ results. The same index, code and variants always give the same numbers. An inde
 approximate, and building it again can change a few results.
 
 **Latency.** The quality pass also warms the caches. Five more passes measure the total time of the search
-service, without HTTP. All searches run one after another, and the variants take turns in a rotating
-order, so a disturbance of the machine hits all of them. The percentiles cover all measurements of a
-variant. They depend on the machine and on what else it does.
+service, without HTTP. All searches run one after another, and each query goes through all variants before
+the next one. A search can profit from pages that the one before it has read, so the order follows a
+balanced Latin square: over the timing passes, every variant takes each place and follows each other variant
+about equally often. With the six demo variants and 53 queries that is 44 or 45 times each, and none follows
+the same one twice on the same query. The order is fixed, not random. The percentiles cover all measurements of a variant. They
+depend on the machine and on what else it does.
 
 **Comparison.** Each variant is compared with the best single mode, keyword or vector, by the mean
 difference in nDCG@10 over the same queries. A paired bootstrap with a fixed seed gives the 95% interval.
-Only an interval without zero supports saying that one is better. The intervals are per comparison and
-not adjusted for comparing several variants.
+Only an interval without zero supports saying that one is better. A set with a single query gets the
+difference without an interval, because one query says nothing about how much queries differ. The intervals
+are per comparison and not adjusted for comparing several variants.
+
+The best single mode is chosen on the same queries that it is then compared on. That favours the baseline:
+part of its lead over the other single mode can be luck, so the difference to a hybrid variant tends to come
+out too small, not too large. The interval does not contain the uncertainty of that choice. If keyword and
+vector score about the same, look at both. The method was fixed before the first result and stays as it is.
 
 **Interruptions.** Results are stored in one transaction at the end, together with the status. A worker
 that dies leaves nothing behind, and the next one starts over. If the source gets other content in the
@@ -194,7 +203,10 @@ checked after every pass and, with the source locked, when the results are store
 the versions of the database and the code, a digest of the code, and the processor. The detail response
 has it as `provenance`.
 
-Run one worker only while experiments matter. Another one would compete with the searches.
+**One worker.** Run a single worker while an experiment measures, as the Compose file does. Nothing enforces
+it. A second one could ingest a source or run another experiment at the same time, which takes processor time
+and changes the index that all sources share. The quality scores would hardly change, but the latencies would
+no longer mean anything.
 
 ## Embedding model
 

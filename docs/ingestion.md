@@ -30,8 +30,8 @@ Both answer `202` with the id and status of the source. The work is done by the 
 A repository URL must use `https`, name a public host and carry no credentials, query or fragment. The commit at the tip of
 the default branch is read. There is no way to choose another branch or to sign in to a private repository.
 
-The bundled demo corpus is queued by `rankwise seed-demo`, which Compose runs on every start. It appears as one repository
-source named `resilience`.
+The bundled demo corpus is queued by `rankwise seed-demo`, which Compose runs on every start. An unchanged corpus is left
+alone. It appears as one repository source named `resilience`.
 
 ## Stages and status
 
