@@ -58,6 +58,12 @@ services:
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    # One job at a time: the model, the chunks of a source and a parser process of at most 1 GiB, or
+    # Git with its download in /tmp, which counts as memory.
+    mem_limit: 2g
+    memswap_limit: 2g
+    pids_limit: 128
+    tmpfs: ["/tmp:size=256m,mode=1777"]
     healthcheck:
       disable: true
     environment:
