@@ -1,28 +1,37 @@
+import asyncio
 import threading
+import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import create_engine as create_sync_engine
-from sqlalchemy import event, text
+from sqlalchemy import event, insert, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.pool import AsyncAdaptedQueuePool
 
 from rankwise.api.app import create_app
 from rankwise.config import Settings
-from rankwise.db.models import SourceStatus
+from rankwise.db.models import Chunk, SourceStatus
 from rankwise.db.session import create_engine
 from rankwise.embedding import FloatArray
 from rankwise.search import service
-from rankwise.search.candidates import vector_candidates
+from rankwise.search.connection import search_connection
 from rankwise.search.fusion import FusedHit, rrf_fuse
-from rankwise.search.models import FusionMethod, SearchConfig, SearchMode, SearchResponse
-from rankwise.search.query import KeywordQuery
+from rankwise.search.models import FusionMethod, SearchConfig, SearchMode
 from rankwise.search.service import search
 from tests.support.corpus import Passage, add_source
 from tests.support.hash_embedder import HashEmbedder
+
+# Settings of the current session that differ from those of a new one.
+_CHANGED_SETTINGS = text(
+    "SELECT name, setting FROM pg_settings WHERE setting <> reset_val AND name IN "
+    "('hnsw.ef_search', 'hnsw.iterative_scan', 'plan_cache_mode', 'statement_timeout')"
+)
 
 RETRY = Passage("a.py#retry", "def retry(): sleep with exponential backoff", "a.py retry")
 POLICY = Passage("b.py#policy", "the retry policy of a client", "b.py policy")
@@ -77,7 +86,7 @@ async def test_hybrid_response_has_the_documented_shape(
     body = await _get(client, "retries", k=1)
 
     timings = body.pop("timings_ms")
-    assert set(timings) == {"embed", "keyword", "vector", "fuse", "total"}
+    assert set(timings) == {"embed", "keyword", "vector", "fuse", "explain", "total"}
     assert all(value > 0 for value in timings.values())
     (explain,) = [result.pop("explain") for result in body["results"]]
     assert body == {
@@ -134,7 +143,7 @@ async def test_single_mode_reports_the_raw_score_of_its_side(
 
     assert (body["fusion"], body["alpha"]) == (None, None)
     ran = {stage for stage, value in body["timings_ms"].items() if value is not None}
-    assert ran == stages | {"total"}
+    assert ran == stages | {"explain", "total"}
     scores = [result["score"] for result in body["results"]]
     assert scores == sorted(scores, reverse=True)
     for rank, result in enumerate(body["results"], start=1):
@@ -312,6 +321,31 @@ async def test_excluded_words_do_not_come_back_through_the_vector_side(
     assert "c.py#jitter" not in _keys(body)
 
 
+@pytest.mark.parametrize("mode", ["vector", "hybrid"])
+@pytest.mark.parametrize(
+    ("query", "keys"),
+    [
+        pytest.param('"exponential backoff" client', {"a.py#retry"}, id="phrase"),
+        pytest.param('"retry policy" OR "yaml file"', {"b.py#policy", "d.py#parse"}, id="either"),
+        pytest.param(
+            '"exponential backoff" OR -backoff',
+            {"a.py#retry", "b.py#policy", "d.py#parse"},
+            id="phrase or without a word",
+        ),
+        pytest.param(
+            '"retry policy" -client OR yaml', {p.key for p in PASSAGES}, id="plain branch"
+        ),
+        pytest.param('"the of" yaml', {p.key for p in PASSAGES}, id="phrase of stop words"),
+    ],
+)
+async def test_requirements_also_hold_for_vector_hits(
+    engine: AsyncEngine, client: AsyncClient, mode: str, query: str, keys: set[str]
+) -> None:
+    await add_source(engine, PASSAGES)
+
+    assert set(_keys(await _get(client, query, mode=mode))) == keys
+
+
 async def test_hybrid_falls_back_to_vectors_when_there_are_only_stop_words(
     engine: AsyncEngine, client: AsyncClient
 ) -> None:
@@ -321,6 +355,15 @@ async def test_hybrid_falls_back_to_vectors_when_there_are_only_stop_words(
 
     assert len(body["results"]) == len(PASSAGES)
     assert all(result["explain"]["keyword"] is None for result in body["results"])
+    # Parsing the query found nothing to search for, so the stage did not run.
+    assert body["timings_ms"]["keyword"] is None
+
+
+async def test_nothing_is_explained_without_hits(client: AsyncClient) -> None:
+    timings = (await _get(client, "retry"))["timings_ms"]
+
+    assert timings["explain"] is None
+    assert timings["keyword"] > 0
 
 
 @pytest.mark.parametrize(
@@ -411,6 +454,18 @@ async def test_term_found_only_in_the_header_has_no_span(
     assert (explain["matched_terms"], explain["matched_spans"]) == (["backoff"], [])
 
 
+async def test_word_too_long_for_the_index_does_not_shift_spans(
+    engine: AsyncEngine, client: AsyncClient
+) -> None:
+    # PostgreSQL indexes "policy" right after "retry" because it skips the word between them.
+    await add_source(engine, [Passage("key", f"a retry {'x' * 2048} policy")])
+
+    explain = (await _get(client, '"retry policy"', mode="keyword"))["results"][0]["explain"]
+
+    assert explain["matched_terms"] == ["retry policy"]
+    assert explain["matched_spans"] == [[2, 2 + len(f"retry {'x' * 2048} policy")]]
+
+
 async def test_vector_hit_outside_the_keyword_candidates_still_names_its_terms(
     engine: AsyncEngine,
 ) -> None:
@@ -466,42 +521,200 @@ async def test_single_connection_neither_deadlocks_nor_keeps_settings(database_u
     engine = create_async_engine(database_url, pool_size=1, max_overflow=0, pool_timeout=5)
     try:
         await add_source(engine, PASSAGES)
-        changed = text(
-            "SELECT name, setting FROM pg_settings WHERE setting <> reset_val AND name IN "
-            "('hnsw.ef_search', 'hnsw.iterative_scan', 'plan_cache_mode')"
-        )
-        nothing = KeywordQuery(match=None, rank=None, allowed=None, terms=())
+        config = _config("hybrid", ef_search=77)
 
+        async with search_connection(engine, config, 1.5) as connection:
+            during = {row.name: row.setting for row in await connection.execute(_CHANGED_SETTINGS)}
+        await search(engine, HashEmbedder(), "retry", config)
         async with engine.connect() as connection:
-            vector = HashEmbedder().embed_query("retry")
-            await vector_candidates(connection, vector, nothing, _config("vector", ef_search=77))
-            during = (await connection.execute(changed)).all()
-        await search(engine, HashEmbedder(), "retry", _config("hybrid", ef_search=77))
-        async with engine.connect() as connection:
-            after = (await connection.execute(changed)).all()
+            after = (await connection.execute(_CHANGED_SETTINGS)).all()
 
-        assert ("hnsw.ef_search", "77") in during
+        assert during["hnsw.ef_search"] == "77"
+        assert during["statement_timeout"] == "1500"
         assert after == []
     finally:
         await engine.dispose()
 
 
-async def test_chunk_removed_during_the_search_is_left_out(
-    engine: AsyncEngine, database_url: str, monkeypatch: pytest.MonkeyPatch
+def _reingest(database_url: str, old: Passage, new_text: str) -> None:
+    """Replace a chunk as an ingestion does: a new row with the same key, in one transaction."""
+    sync_engine = create_sync_engine(database_url)
+    with sync_engine.begin() as connection:
+        source_id = connection.scalar(
+            text("DELETE FROM chunk WHERE chunk_key = :key RETURNING source_id"), {"key": old.key}
+        )
+        connection.execute(
+            insert(Chunk).values(
+                source_id=source_id,
+                chunk_strategy="default",
+                chunk_key=old.key,
+                path="a.py",
+                kind="function",
+                start_line=1,
+                end_line=1,
+                text=new_text,
+                embedding=HashEmbedder().embed_query(new_text),
+            )
+        )
+    sync_engine.dispose()
+
+
+async def test_reingestion_between_the_sides_is_not_mixed(
+    engine: AsyncEngine, database_url: str
 ) -> None:
     await add_source(engine, PASSAGES)
+    keyword_done = threading.Event()
 
-    def fuse_and_delete(*sides: Any, **options: Any) -> list[FusedHit]:
+    @event.listens_for(engine.sync_engine, "after_cursor_execute")
+    def _watch(_connection: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        if "ts_rank_cd" in statement:
+            keyword_done.set()
+
+    class ReingestingEmbedder(HashEmbedder):
+        def embed_query(self, query: str) -> FloatArray:
+            assert keyword_done.wait(timeout=10)
+            _reingest(database_url, RETRY, "load some yaml")
+            return super().embed_query(query)
+
+    response = await search(engine, ReingestingEmbedder(), "exponential", _config("hybrid"))
+
+    by_key = {result.chunk_key: result for result in response.results}
+    assert by_key[RETRY.key].text == "load some yaml"
+    assert by_key[RETRY.key].explain.keyword is None
+    assert by_key[JITTER.key].explain.keyword is not None
+    assert by_key[JITTER.key].explain.matched_terms == ["exponential"]
+
+
+@pytest.mark.parametrize("mode", list(SearchMode))
+async def test_reingestion_before_the_explanation_is_not_mixed(
+    engine: AsyncEngine, database_url: str, monkeypatch: pytest.MonkeyPatch, mode: SearchMode
+) -> None:
+    await add_source(engine, PASSAGES)
+    reingested = False
+
+    def fuse_and_reingest(*sides: Any, **options: Any) -> list[FusedHit]:
+        nonlocal reingested
         hits = rrf_fuse(*sides, **options)
-        sync_engine = create_sync_engine(database_url)
-        with sync_engine.begin() as connection:
-            connection.execute(text("DELETE FROM chunk WHERE chunk_key = 'a.py#retry'"))
-        sync_engine.dispose()
+        if not reingested:
+            reingested = True
+            _reingest(database_url, RETRY, "no retry here, only yaml")
         return hits
 
-    monkeypatch.setattr(service, "rrf_fuse", fuse_and_delete)
-    response: SearchResponse = await search(
-        engine, HashEmbedder(), "def retry", _config("hybrid"), limit=2
+    monkeypatch.setattr(service, "rrf_fuse", fuse_and_reingest)
+    response = await search(engine, HashEmbedder(), "retry yaml", SearchConfig(mode=mode))
+
+    by_key = {result.chunk_key: result for result in response.results}
+    assert [result.rank for result in response.results] == list(range(1, len(by_key) + 1))
+    assert by_key[RETRY.key].text == "no retry here, only yaml"
+    assert by_key[RETRY.key].explain.matched_terms == ["retry", "yaml"]
+
+
+# Work budget
+
+
+@contextmanager
+def _locked_chunks(database_url: str) -> Iterator[None]:
+    """Make every statement that reads chunks wait."""
+    sync_engine = create_sync_engine(database_url)
+    with sync_engine.begin() as connection:
+        connection.execute(text("LOCK TABLE chunk IN ACCESS EXCLUSIVE MODE"))
+        yield
+    sync_engine.dispose()
+
+
+async def _running_statements(engine: AsyncEngine) -> int:
+    async with engine.connect() as connection:
+        count: int = await connection.scalar(
+            text(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                "AND state LIKE 'active%' AND query LIKE '%chunk%' AND pid <> pg_backend_pid()"
+            )
+        )
+        return count
+
+
+@pytest.mark.parametrize("mode", list(SearchMode))
+async def test_slow_statement_is_a_search_timeout(
+    engine: AsyncEngine, app: FastAPI, client: AsyncClient, database_url: str, mode: SearchMode
+) -> None:
+    await add_source(engine, PASSAGES)
+    app.state.settings.search_timeout_seconds = 0.3
+
+    with _locked_chunks(database_url):
+        async with asyncio.timeout(5):
+            response = await client.get("/api/search", params={"q": "retry", "mode": mode})
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "search_timeout"
+        assert await _running_statements(engine) == 0
+
+    assert (await _get(client, "retry", mode=mode))["results"]
+
+
+async def test_slow_inference_is_a_search_timeout(app: FastAPI, client: AsyncClient) -> None:
+    release = threading.Event()
+
+    class StuckEmbedder(HashEmbedder):
+        def embed_query(self, query: str) -> FloatArray:
+            release.wait(timeout=5)
+            return super().embed_query(query)
+
+    app.state.embedder = StuckEmbedder()
+    app.state.settings.search_timeout_seconds = 0.3
+    try:
+        response = await client.get("/api/search", params={"q": "retry"})
+    finally:
+        release.set()
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "search_timeout"
+
+
+async def test_concurrent_inferences_are_bounded(engine: AsyncEngine) -> None:
+    lock = threading.Lock()
+    running = 0
+    most = 0
+
+    class CountingEmbedder(HashEmbedder):
+        def embed_query(self, query: str) -> FloatArray:
+            nonlocal running, most
+            with lock:
+                running += 1
+                most = max(most, running)
+            time.sleep(0.05)
+            with lock:
+                running -= 1
+            return super().embed_query(query)
+
+    await asyncio.gather(
+        *(search(engine, CountingEmbedder(), "retry", _config("vector")) for _ in range(8))
     )
 
-    assert [(result.rank, result.chunk_key) for result in response.results] == [(1, "b.py#policy")]
+    assert most == 2
+
+
+async def test_cancelled_search_returns_clean_connections(database_url: str) -> None:
+    engine = create_async_engine(database_url, pool_size=2, max_overflow=0, pool_timeout=5)
+    try:
+        await add_source(engine, PASSAGES)
+        waiting = create_engine(database_url)
+        with _locked_chunks(database_url):
+            task = asyncio.create_task(search(engine, HashEmbedder(), "retry", _config("hybrid")))
+            async with asyncio.timeout(5):
+                # Nothing signals that a statement waits for a lock, so ask PostgreSQL.
+                while await _running_statements(waiting) < 2:  # noqa: ASYNC110
+                    await asyncio.sleep(0.01)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert await _running_statements(waiting) == 0
+        await waiting.dispose()
+
+        pool = engine.pool
+        assert isinstance(pool, AsyncAdaptedQueuePool)
+        assert pool.checkedout() == 0
+        async with engine.connect() as first, engine.connect() as second:
+            for connection in (first, second):
+                assert (await connection.execute(_CHANGED_SETTINGS)).all() == []
+        assert (await search(engine, HashEmbedder(), "retry", _config("hybrid"))).results
+    finally:
+        await engine.dispose()

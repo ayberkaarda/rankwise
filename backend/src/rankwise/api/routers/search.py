@@ -3,17 +3,27 @@ from http import HTTPStatus
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import AfterValidator
 
 from rankwise.config import MAX_RESULTS
 from rankwise.search.models import FusionMethod, SearchConfig, SearchMode, SearchResponse
 from rankwise.search.query import MAX_QUERY_CHARS, validate_query
-from rankwise.search.service import EmbedderUnavailableError, search
+from rankwise.search.service import EmbedderUnavailableError, SearchTimeoutError, search
 
 router = APIRouter(tags=["search"])
 
 
-@router.get("/search")
+@router.get(
+    "/search",
+    response_model=SearchResponse,
+    responses={
+        HTTPStatus.SERVICE_UNAVAILABLE.value: {
+            "description": "The embedding model is not available (`service_unavailable`) or the "
+            "search took too long (`search_timeout`)"
+        }
+    },
+)
 async def get_search(
     request: Request,
     q: Annotated[
@@ -33,8 +43,14 @@ async def get_search(
     source: Annotated[
         uuid.UUID | None, Query(description="Search one source only. An unknown id has no results.")
     ] = None,
-) -> SearchResponse:
-    """Search the chunks of all ready sources and explain every result."""
+) -> SearchResponse | JSONResponse:
+    """Search the chunks of all ready sources and explain every result.
+
+    Quoted phrases and exclusions hold for every result, also for those that only the vector side
+    found. With `OR` a result has to satisfy one alternative. An alternative of plain words does not
+    restrict the vector side. An alternative of exclusions only, such as `OR -word`, lets the vector
+    side return chunks without that word but adds no keyword results.
+    """
     state = request.app.state
     config = SearchConfig(
         mode=mode,
@@ -46,7 +62,17 @@ async def get_search(
         source_id=source,
     )
     try:
-        return await search(state.engine, state.embedder, q, config, limit=k)
+        return await search(
+            state.engine,
+            state.embedder,
+            q,
+            config,
+            limit=k,
+            timeout_seconds=state.settings.search_timeout_seconds,
+        )
+    except SearchTimeoutError:
+        error = {"code": "search_timeout", "message": "The search took too long"}
+        return JSONResponse({"error": error}, HTTPStatus.SERVICE_UNAVAILABLE)
     except EmbedderUnavailableError:
         raise HTTPException(
             HTTPStatus.SERVICE_UNAVAILABLE,
