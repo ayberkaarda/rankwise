@@ -26,6 +26,8 @@ COUNTS = {"function": 146, "class": 209, "method": 795, "section": 275}
 SOURCE = {"id": "s1", "name": "resilience", "status": "ready", "chunk_count": 1425}
 STATUS = {"id": "s1", "status": "ready", "error": None, "total": 1425, "chunks_by_kind": COUNTS}
 EXPERIMENT = {"id": "e1", "name": "Keyword, vector and hybrid"}
+# Tells the run of the current golden set from older ones.
+EVAL_SET = {"eval_set": {"id": "g1", "name": "resilience"}}
 
 
 @contextmanager
@@ -62,6 +64,7 @@ GOOD: dict[str, Any] = {
     "/api/sources": {"items": [SOURCE]},
     "/api/sources/s1": SOURCE,
     "/api/sources/s1/status": STATUS,
+    "/api/eval-sets": {"items": [{"id": "g1", "name": "resilience"}]},
 }
 
 
@@ -93,11 +96,11 @@ GOOD: dict[str, Any] = {
         ),
         pytest.param(
             {"/api/experiments": {"items": [{"id": "x", "name": MARKER}]}},
-            "not listed",
+            "no default experiment",
             id="another experiment",
         ),
         pytest.param(
-            {"/api/experiments/e1": {"id": "e1", "status": "failed", "error": MARKER}},
+            {"/api/experiments/e1": {"id": "e1", "status": "failed", "error": MARKER} | EVAL_SET},
             "experiment failed",
             id="failed experiment",
         ),
@@ -108,6 +111,7 @@ GOOD: dict[str, Any] = {
                     "variants": [{"label": MARKER, "metrics": {}}],
                     "per_query": [{"query": MARKER}],
                 }
+                | EVAL_SET
             },
             "missing or out of range",
             id="missing metrics",
