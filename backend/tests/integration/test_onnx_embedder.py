@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from rankwise.config import Settings
+from rankwise.embedding import FloatArray
 from rankwise.embedding.onnx import OnnxEmbedder
 
 
@@ -56,3 +57,25 @@ def test_only_queries_carry_the_instruction(embedder: OnnxEmbedder) -> None:
 
     np.testing.assert_allclose(query, embedder.embed_documents([prefix + text])[0], atol=1e-5)
     assert not np.allclose(query, embedder.embed_documents([text])[0], atol=1e-2)
+
+
+def test_batches_are_limited_by_tokens_and_keep_their_order(
+    embedder: OnnxEmbedder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runtime never gives back the memory of its largest batch."""
+    texts = ["backoff " * length for length in (600, 1, 600, 40, 600, 5, 600, 600, 600, 2, 80)]
+    expected = np.stack([embedder.embed_documents([text])[0] for text in texts])
+    cells: list[int] = []
+    run = embedder._session.run
+
+    class Spy:
+        def run(self, names: list[str], feed: dict[str, FloatArray]) -> object:
+            cells.append(feed["input_ids"].size)
+            return run(names, feed)
+
+    monkeypatch.setattr(embedder, "_session", Spy())
+
+    vectors = embedder.embed_documents(texts)
+
+    assert max(cells) <= 2048
+    np.testing.assert_allclose(vectors, expected, atol=1e-4)
