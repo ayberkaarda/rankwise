@@ -31,6 +31,17 @@ class Settings(BaseSettings):
     # Limits on what is accepted before the worker has had a look at it.
     max_unfinished_jobs: int = Field(default=100, gt=0)
     max_stored_upload_bytes: int = Field(default=1024 * _MIB, gt=0)
+    # Uploads on their way at the same time. deploy/nginx.conf has the same number.
+    max_concurrent_uploads: int = Field(default=8, gt=0)
+    upload_timeout_seconds: float = Field(default=120, gt=0)
+
+    # The whole index, over all sources. 50,000 chunks of ordinary size took 390 MB on disk, with
+    # their vectors and search indexes.
+    max_index_chunks: int = Field(default=250_000, gt=0)
+    max_index_bytes: int = Field(default=1024 * _MIB, gt=0)
+
+    # Each statement of a request, apart from searches, which have a limit for all of theirs.
+    statement_timeout_seconds: float = Field(default=10, gt=0)
 
     # Limits on untrusted input.
     max_upload_bytes: int = Field(default=20 * _MIB, gt=0)

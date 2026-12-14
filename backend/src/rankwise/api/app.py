@@ -6,9 +6,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from rankwise import __version__, telemetry
+from rankwise.api import docs
 from rankwise.api.errors import install_error_handlers
 from rankwise.api.queue_depth import report_queue_depth
 from rankwise.api.routers import eval_sets, experiments, health, search, sources
+from rankwise.api.uploads import UploadSlots
 from rankwise.config import Settings
 from rankwise.db.session import create_engine, create_session_factory
 from rankwise.embedding import Embedder, artifacts
@@ -54,6 +56,7 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
             app.state.settings = settings
             app.state.engine = engine
             app.state.session_factory = create_session_factory(engine)
+            app.state.upload_slots = UploadSlots(settings.max_concurrent_uploads)
             app.state.embedder = await _prepare_embedder(settings, embedder)
             async with telemetry.telemetry(_SERVICE), report_queue_depth(engine):
                 yield
@@ -66,7 +69,8 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
         version=__version__,
         lifespan=lifespan,
         openapi_url="/api/openapi.json",
-        docs_url="/api/docs",
+        # Served by `rankwise.api.docs`, without a CDN.
+        docs_url=None,
         redoc_url=None,
         telemetry=telemetry.FASTAPI_TELEMETRY,
     )
@@ -77,4 +81,5 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
     app.include_router(search.router, prefix="/api")
     app.include_router(eval_sets.router, prefix="/api")
     app.include_router(experiments.router, prefix="/api")
+    app.include_router(docs.router, prefix="/api")
     return app

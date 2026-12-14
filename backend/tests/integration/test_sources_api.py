@@ -284,7 +284,9 @@ async def test_the_stored_upload_bytes_are_limited(settings: Settings) -> None:
 async def test_concurrent_uploads_cannot_exceed_a_limit(
     settings: Settings, limits: dict[str, int], refusal: int
 ) -> None:
-    async with _connect(settings.model_copy(update=limits)) as client:
+    # Enough places for all of them, so that only the limits in the database are left.
+    roomy = settings.model_copy(update=limits | {"max_concurrent_uploads": 12})
+    async with _connect(roomy) as client:
         responses = await asyncio.gather(
             *(_upload(client, f"{number}.md", b"x" * 10) for number in range(12))
         )

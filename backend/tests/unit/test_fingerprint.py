@@ -22,6 +22,12 @@ WITHOUT_EFFECT = {
     "max_upload_bytes",
     "max_unfinished_jobs",
     "max_stored_upload_bytes",
+    "max_concurrent_uploads",
+    "upload_timeout_seconds",
+    "statement_timeout_seconds",
+    # A refused replacement stores no fingerprint.
+    "max_index_chunks",
+    "max_index_bytes",
     "max_unfinished_experiments",
     "demo_corpus_dir",
     "demo_golden_file",

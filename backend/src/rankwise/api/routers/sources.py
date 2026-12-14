@@ -1,3 +1,4 @@
+import asyncio
 import re
 import unicodedata
 import uuid
@@ -10,8 +11,10 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
+from starlette.requests import ClientDisconnect
 
 from rankwise.api.requests import Session, limited, too_large
+from rankwise.api.uploads import NoUploadSlotError
 from rankwise.config import Settings
 from rankwise.db.models import Chunk, IngestStage, Source, SourceKind, SourceStatus
 from rankwise.ingest.errors import UnusableFileError
@@ -33,6 +36,7 @@ _MAX_JSON_BYTES = 16 * 1024
 _MULTIPART_ALLOWANCE_BYTES = 16 * 1024
 _MAX_FILE_NAME_CHARS = 200
 _RETRY_AFTER_SECONDS = 60
+_UPLOAD_RETRY_AFTER_SECONDS = 5
 
 
 class RepositorySubmission(BaseModel):
@@ -100,18 +104,29 @@ async def create_source(request: Request, session: Session) -> SubmittedSource:
 
     A repository is identified by its URL and a document by its file name. Submitting either again
     re-ingests it, which changes nothing unless its content changed. Answers 429 while too many
-    sources are unfinished, and 507 if the stored documents take too much space.
+    sources are unfinished or too many documents are being uploaded, and 507 if the stored documents
+    take too much space.
     """
     media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
     try:
         if media_type == "application/json":
             submission = await _submit_repository(request, session)
         elif media_type == "multipart/form-data":
-            submission = await _submit_document(request, session)
+            # Before the body is read, which is what takes the memory.
+            with request.app.state.upload_slots.take():
+                submission = await _submit_document(request, session)
+                # The file is in memory until then.
+                await session.commit()
         else:
             raise HTTPException(
                 HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Send application/json or multipart/form-data"
             )
+    except NoUploadSlotError:
+        raise HTTPException(
+            HTTPStatus.TOO_MANY_REQUESTS,
+            "Too many documents are being uploaded. Try again later",
+            headers={"Retry-After": str(_UPLOAD_RETRY_AFTER_SECONDS)},
+        ) from None
     except QueueFullError:
         raise HTTPException(
             HTTPStatus.TOO_MANY_REQUESTS,
@@ -148,7 +163,25 @@ async def _submit_repository(request: Request, session: AsyncSession) -> Submiss
 
 
 async def _submit_document(request: Request, session: AsyncSession) -> Submission:
-    max_bytes: int = request.app.state.settings.max_upload_bytes
+    settings: Settings = request.app.state.settings
+    try:
+        # An upload that stalls would keep its place from the others.
+        async with asyncio.timeout(settings.upload_timeout_seconds):
+            name, content = await _receive_document(request, settings.max_upload_bytes)
+    except TimeoutError:
+        raise HTTPException(
+            HTTPStatus.REQUEST_TIMEOUT, "The document took too long to arrive"
+        ) from None
+    except ClientDisconnect:
+        # Nobody reads this answer.
+        raise HTTPException(HTTPStatus.BAD_REQUEST, "The upload was not finished") from None
+    _check_content(name, content)
+    return await submit_document(
+        session, name=name, content=content, limits=_admission_limits(request)
+    )
+
+
+async def _receive_document(request: Request, max_bytes: int) -> tuple[str, bytes]:
     small_request = limited(request, max_bytes + _MULTIPART_ALLOWANCE_BYTES)
     async with small_request.form(max_files=1, max_fields=1) as form:
         upload = form.get("file")
@@ -158,10 +191,7 @@ async def _submit_document(request: Request, session: AsyncSession) -> Submissio
         content = await upload.read()
     if len(content) > max_bytes:
         raise too_large(max_bytes)
-    _check_content(name, content)
-    return await submit_document(
-        session, name=name, content=content, limits=_admission_limits(request)
-    )
+    return name, content
 
 
 def _admission_limits(request: Request) -> AdmissionLimits:
