@@ -23,7 +23,7 @@ from rankwise.ingest.errors import IngestError, InterruptedFileError, UnusableFi
 from rankwise.ingest.formats import ChunkingOptions
 from rankwise.ingest.git import FetchLimits, GitFetcher, Remote, SourceFile, resolve_remote
 from rankwise.ingest.isolation import IsolatedChunker
-from rankwise.ingest.queue import Claim, JobQueue
+from rankwise.ingest.queue import Claim, IndexSize, JobQueue
 from rankwise.jobs import JobLimits, run_job
 
 logger = logging.getLogger(__name__)
@@ -135,6 +135,10 @@ class Pipeline:
                 if interrupted
                 else "The source contains no text to index"
             )
+        budget = IndexSize(self._settings.max_index_chunks, self._settings.max_index_bytes)
+        await self._queue.check_room(
+            claim, strategy=CHUNK_STRATEGY, size=_index_size(drafts), budget=budget
+        )
         with telemetry.observe_ingest_stage("embed"):
             vectors = await self._embed(claim, drafts)
         with telemetry.observe_ingest_stage("store"):
@@ -150,6 +154,7 @@ class Pipeline:
                 # An incomplete revision must not count as done when it is submitted again.
                 fingerprint=None if interrupted else content.fingerprint,
                 warning=_interruption_warning(interrupted) if interrupted else None,
+                budget=budget,
             )
         telemetry.count_chunks(Counter(str(draft.kind) for draft in drafts))
         return "incomplete" if interrupted else "ready"
@@ -257,6 +262,17 @@ class Pipeline:
             )
             vectors.update(zip(batch, rows, strict=True))
         return [vectors[index] for index in range(len(drafts))]
+
+
+def _index_size(drafts: list[ChunkDraft]) -> IndexSize:
+    return IndexSize(
+        chunks=len(drafts),
+        text_bytes=sum(
+            len(part.encode())
+            for draft in drafts
+            for part in (draft.text, draft.context_header, draft.key)
+        ),
+    )
 
 
 def _interruption_warning(count: int) -> str:

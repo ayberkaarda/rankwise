@@ -13,11 +13,13 @@ from typing import Any
 from sqlalchemy import (
     ColumnElement,
     Row,
+    and_,
     case,
     delete,
     func,
     insert,
     literal,
+    not_,
     or_,
     select,
     update,
@@ -35,11 +37,14 @@ from rankwise.db.models import (
     SourceKind,
     SourceStatus,
 )
+from rankwise.ingest.errors import IngestError
 from rankwise.jobs import REQUEUED, JobTable
 
 _INSERT_BATCH = 500
 # Submissions take turns on this lock, so that each sees what the ones before it added.
 _ADMISSION_LOCK = 0x72616E6B77697365
+# The same for replacements of chunks, which have to add up what is stored.
+_INDEX_LOCK = 0x72616E6B696E6478
 _UNFINISHED = (SourceStatus.QUEUED, SourceStatus.RUNNING)
 _FINISHED = (SourceStatus.READY, SourceStatus.FAILED)
 _REQUEUED: dict[str, Any] = REQUEUED | {
@@ -62,6 +67,18 @@ class UploadStorageFullError(Exception):
 class AdmissionLimits:
     max_unfinished_jobs: int
     max_stored_upload_bytes: int
+
+
+@dataclass(frozen=True, slots=True)
+class IndexSize:
+    """What a source stores, or what all together may. Counts the bytes of texts, headers, keys."""
+
+    chunks: int
+    text_bytes: int
+
+
+class IndexFullError(IngestError):
+    """The index has no room for the new version of a source."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,6 +247,54 @@ async def _drop_failed_uploads(session: AsyncSession, source_ids: Sequence[uuid.
     await session.execute(delete(SourceDocument).where(SourceDocument.source_id.in_(failed)))
 
 
+def _size_of(rows: Sequence[dict[str, Any]]) -> IndexSize:
+    columns = ("text", "context_header", "chunk_key")
+    return IndexSize(
+        chunks=len(rows),
+        text_bytes=sum(len(row[column].encode()) for row in rows for column in columns),
+    )
+
+
+async def _check_budget(
+    session: AsyncSession,
+    claim: Claim,
+    strategy: str,
+    size: IndexSize,
+    budget: IndexSize,
+) -> None:
+    """Compare the index after the replacement with the budget.
+
+    What is replaced does not count. A source may always become smaller, also in an index that is
+    over a budget that was lowered.
+    """
+    stored_bytes = (
+        func.octet_length(Chunk.text)
+        + func.octet_length(Chunk.context_header)
+        + func.octet_length(Chunk.chunk_key)
+    )
+    replaced = and_(Chunk.source_id == claim.source_id, Chunk.chunk_strategy == strategy)
+    old_chunks, old_bytes, other_chunks, other_bytes = (
+        await session.execute(
+            select(
+                func.count().filter(replaced),
+                func.coalesce(func.sum(stored_bytes).filter(replaced), 0),
+                func.count().filter(not_(replaced)),
+                func.coalesce(func.sum(stored_bytes).filter(not_(replaced)), 0),
+            ).select_from(Chunk)
+        )
+    ).one()
+    for unit, old, new, others, limit in (
+        ("chunks", old_chunks, size.chunks, other_chunks, budget.chunks),
+        ("bytes of text", old_bytes, size.text_bytes, other_bytes, budget.text_bytes),
+    ):
+        if others + new > limit and new > old:
+            kept = " What was indexed of this source before stays searchable." if old_chunks else ""
+            raise IndexFullError(
+                f"The index is full: with this source it would have {others + new} {unit}, and "
+                f"{limit} are allowed.{kept}"
+            )
+
+
 def _submission(row: Row[uuid.UUID, SourceStatus]) -> Submission:
     return Submission(id=row[0], status=row[1])
 
@@ -304,6 +369,16 @@ class JobQueue:
             )
             await self._finish(session, claim, stored or 0)
 
+    async def check_room(
+        self, claim: Claim, *, strategy: str, size: IndexSize, budget: IndexSize
+    ) -> None:
+        """Raise `IndexFullError` if a replacement of this size would not fit now.
+
+        Saves work that would be refused in the end. Only `replace_chunks` decides.
+        """
+        async with self._session_factory() as session:
+            await _check_budget(session, claim, strategy, size, budget)
+
     async def replace_chunks(
         self,
         claim: Claim,
@@ -313,12 +388,18 @@ class JobQueue:
         commit_sha: str | None,
         fingerprint: str | None,
         warning: str | None = None,
+        budget: IndexSize | None = None,
     ) -> None:
         """Swap the source's chunks in one transaction, so readers see the old or the new set.
 
-        Without a fingerprint, the next submission processes the same revision again.
+        Without a fingerprint, the next submission processes the same revision again. Raises
+        `IndexFullError` and changes nothing if the index would exceed the budget.
         """
         async with self._session_factory.begin() as session:
+            if budget is not None:
+                # Other replacements wait until this one is stored, and then count it.
+                await session.execute(select(func.pg_advisory_xact_lock(_INDEX_LOCK)))
+                await _check_budget(session, claim, strategy, _size_of(rows), budget)
             await session.execute(
                 delete(Chunk).where(
                     Chunk.source_id == claim.source_id, Chunk.chunk_strategy == strategy
