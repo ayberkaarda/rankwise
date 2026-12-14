@@ -70,7 +70,7 @@ def test_sample_repository_has_one_chunk_per_symbol(path: str) -> None:
     data = (SAMPLE / path).read_bytes()
     lines = data.decode().split("\n")
 
-    chunks = chunk_file(path, data, OPTIONS)
+    chunks = list(chunk_file(path, data, OPTIONS))
 
     assert [(c.key, c.kind, c.start_line, c.end_line) for c in chunks] == [
         (f"{path}#{symbol}", kind, start, end) for symbol, kind, start, end in EXPECTED[path]
@@ -111,7 +111,7 @@ def test_only_comments_directly_above_belong_to_a_symbol() -> None:
 
 
 def test_type_and_first_method_on_one_line() -> None:
-    chunks = chunk_code("a.ts", "interface A { b(): void; c(): void }", "typescript")
+    chunks = list(chunk_code("a.ts", "interface A { b(): void; c(): void }", "typescript"))
 
     assert [(c.symbol, c.start_line, c.end_line) for c in chunks] == [
         ("A", 1, 1),
@@ -127,17 +127,20 @@ def test_typescript_names_without_an_identifier() -> None:
         "export default () => 1;\n"
     )
 
-    keys = [chunk.key for chunk in chunk_code("a.ts", source, "typescript")]
+    chunks = list(chunk_code("a.ts", source, "typescript"))
 
-    assert keys == [
+    assert [chunk.key for chunk in chunks] == [
         "a.ts#A",
         "a.ts#A.[Symbol.iterator]",
         "a.ts#A.#secret",
         "a.ts#A.quoted name",
         "a.ts#A.run",
         "a.ts#A.run~2",
+        "a.ts#A.run~~2",
         "a.ts#default",
     ]
+    assert chunks[6].symbol == "A.run~2"
+    assert chunks[6].text == "  'run~2'() {}"
 
 
 def test_typescript_namespace_is_not_part_of_the_key() -> None:
@@ -151,7 +154,7 @@ def test_typescript_namespace_is_not_part_of_the_key() -> None:
 def test_several_constants_in_one_statement() -> None:
     source = "const a = () => 1,\n  b = () => 2;\nlet c = () => 3;\n"
 
-    chunks = chunk_code("a.ts", source, "typescript")
+    chunks = list(chunk_code("a.ts", source, "typescript"))
 
     assert [(c.symbol, c.start_line, c.end_line) for c in chunks] == [("a", 1, 1), ("b", 2, 2)]
 
@@ -168,14 +171,14 @@ def test_non_ascii_source_keeps_lines_and_names() -> None:
 
 def test_syntax_error_is_reported() -> None:
     with pytest.raises(CodeSyntaxError):
-        chunk_code("a.go", "package a\nfunc {", "go")
+        list(chunk_code("a.go", "package a\nfunc {", "go"))
 
 
 def test_deeply_nested_types_stop_at_a_depth() -> None:
     depth = 2000
     source = "class A { " * depth + "}" * depth
 
-    chunks = chunk_code("A.java", source, "java")
+    chunks = list(chunk_code("A.java", source, "java"))
 
     assert 1 < len(chunks) < 50
 
@@ -184,3 +187,12 @@ def test_long_signature_is_shortened() -> None:
     (chunk,) = chunk_code("a.py", f"def f({'a, ' * 1000}): pass", "python")
 
     assert len(chunk.context_header) < 500
+
+
+def test_no_choice_of_names_makes_two_keys_equal() -> None:
+    names = ["a", "a", "a~2", "a~2", "a~", "a~", "a~~2", "a~2~2", "a~~", "~2", "~", "a~3"]
+    source = "interface I {\n" + "".join(f"  '{name}'(): void;\n" for name in names) + "}\n"
+
+    keys = [chunk.key for chunk in chunk_code("a.ts", source, "typescript")]
+
+    assert len(keys) == len(set(keys)) == len(names) + 1

@@ -1,8 +1,9 @@
 """Split source code into one chunk per function, method and type.
 
 Keys follow demo/golden/README.md: `path#Scope.symbol`, where the scope is the chain of enclosing
-types and later definitions with the same key get `~2`, `~3` in source order. Functions nested in a
-function, variables, constants and type aliases have no key and therefore no chunk.
+types and later definitions with the same key get `~2`, `~3` in source order. A literal `~` in a
+name is doubled. Functions nested in a function, variables, constants and type aliases have no key
+and therefore no chunk.
 """
 
 import re
@@ -358,8 +359,8 @@ def _locate(definitions: list[_Definition], lines: list[str], masked_lines: list
             definition.end_row = max(definition.first_method_row - 1, declaration_row)
 
 
-def chunk_code(path: str, text: str, dialect: Dialect) -> list[ChunkDraft]:
-    """Return the chunks of one file in source order, or raise `CodeSyntaxError`."""
+def chunk_code(path: str, text: str, dialect: Dialect) -> Iterator[ChunkDraft]:
+    """Yield the chunks of one file in source order, or raise `CodeSyntaxError` before the first."""
     source = text.encode()
     tree = Parser(_GRAMMARS[dialect].language).parse(source)
     if tree.root_node.has_error:
@@ -369,36 +370,29 @@ def chunk_code(path: str, text: str, dialect: Dialect) -> list[ChunkDraft]:
     definitions = list(_definitions(tree.root_node, dialect))
     _locate(definitions, lines, masked.split(b"\n"))
 
-    chunks: list[ChunkDraft] = []
-    keys: set[str] = set()
     counts: dict[str, int] = {}
     for definition in definitions:
         symbol = ".".join((*definition.scope, definition.symbol.name))
-        key = base = f"{path}#{symbol}"
-        counts[base] = counts.get(base, 0) + 1
-        if counts[base] > 1:
-            key = f"{base}~{counts[base]}"
-        if key in keys:
-            # A quoted TypeScript member can be named like a numbered duplicate: "run~2"() {}.
-            continue
-        keys.add(key)
+        # A quoted TypeScript member can be named like a numbered duplicate: "run~2"() {}. Doubling
+        # its tildes keeps the two apart, as only a number is ever preceded by an odd count.
+        key = f"{path}#{symbol.replace('~', '~~')}"
+        counts[key] = counts.get(key, 0) + 1
+        if counts[key] > 1:
+            key = f"{key}~{counts[key]}"
         header = [path]
         if definition.scope:
             header.append(f"in {' > '.join(definition.scope)}")
         header.append(_signature(definition, masked))
-        chunks.append(
-            ChunkDraft(
-                key=key,
-                path=path,
-                lang="typescript" if dialect == "tsx" else dialect,
-                symbol=symbol,
-                kind="class"
-                if definition.symbol.is_type
-                else ("method" if definition.scope else "function"),
-                start_line=definition.start_row + 1,
-                end_line=definition.end_row + 1,
-                text="\n".join(lines[definition.start_row : definition.end_row + 1]),
-                context_header="\n".join(header),
-            )
+        yield ChunkDraft(
+            key=key,
+            path=path,
+            lang="typescript" if dialect == "tsx" else dialect,
+            symbol=symbol,
+            kind="class"
+            if definition.symbol.is_type
+            else ("method" if definition.scope else "function"),
+            start_line=definition.start_row + 1,
+            end_line=definition.end_row + 1,
+            text="\n".join(lines[definition.start_row : definition.end_row + 1]),
+            context_header="\n".join(header),
         )
-    return chunks
