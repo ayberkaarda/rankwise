@@ -122,6 +122,18 @@ export async function getFirstEvalSet(signal: AbortSignal): Promise<EvalSet | nu
   return request(evalSetSchema, `/eval-sets/${encodeURIComponent(first.id)}`, { signal });
 }
 
+/** Why a source was not accepted, with what to do about it. */
+export function submitProblem(reason: unknown): string {
+  const error = toApiError(reason);
+  if (error.status === 429) {
+    return 'Too many sources are waiting to be indexed. Try again when one of them is done.';
+  }
+  if (error.status === 507) {
+    return 'The server has no room left for uploaded documents. Add the document as part of a Git repository, or ask whoever runs the server to make room.';
+  }
+  return error.message;
+}
+
 export function toApiError(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
   return new ApiError('unexpected_error', error instanceof Error ? error.message : String(error));

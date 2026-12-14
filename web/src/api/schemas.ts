@@ -41,9 +41,6 @@ export const sourceProgressSchema = v.object({
 
 export const acceptedSchema = v.object({ id: v.string(), status: v.string() });
 
-const searchMode = v.picklist(['keyword', 'vector', 'hybrid']);
-const fusionMethod = v.picklist(['rrf', 'weighted']);
-
 const searchResultSchema = v.object({
   rank,
   chunk_key: v.string(),
@@ -63,27 +60,68 @@ const searchResultSchema = v.object({
     vector: v.nullable(v.object({ rank, similarity: score, contribution: v.nullable(score) })),
     fused_score: v.nullable(score),
     matched_terms: v.array(v.string()),
-    matched_spans: v.array(v.tuple([count, count])),
+    // A span that does not fit the text is dropped where the text is drawn, not a reason to fail.
+    matched_spans: v.array(v.tuple([v.number(), v.number()])),
   }),
 });
 
-export const searchResponseSchema = v.object({
+const stage = v.nullable(v.number());
+
+const searchFields = {
   query: v.string(),
-  mode: searchMode,
-  fusion: v.nullable(fusionMethod),
   k: count,
-  alpha: v.nullable(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
-  rrf_k: v.nullable(count),
-  candidates: count,
+  candidates: rank,
   timings_ms: v.object({
-    embed: v.nullable(v.number()),
-    keyword: v.nullable(v.number()),
-    vector: v.nullable(v.number()),
-    fuse: v.nullable(v.number()),
+    embed: stage,
+    keyword: stage,
+    vector: stage,
+    fuse: stage,
+    explain: v.optional(stage, null),
     total: v.number(),
   }),
   results: v.array(searchResultSchema),
+};
+
+const rrfSchema = v.object({
+  ...searchFields,
+  mode: v.literal('hybrid'),
+  fusion: v.literal('rrf'),
+  rrf_k: rank,
 });
+
+const weightedSchema = v.object({
+  ...searchFields,
+  mode: v.literal('hybrid'),
+  fusion: v.literal('weighted'),
+  alpha: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
+});
+
+const singleSchema = v.object({
+  ...searchFields,
+  mode: v.picklist(['keyword', 'vector']),
+  fusion: v.null(),
+});
+
+/** Every number that an explanation is drawn from must be there. None is ever made up. */
+function isExplained({ mode, results }: SearchResponse): boolean {
+  return results.every(({ explain: { keyword, vector, fused_score: fused } }) => {
+    if (mode === 'keyword') return keyword !== null && vector === null;
+    if (mode === 'vector') return vector !== null && keyword === null;
+    const sides = [keyword, vector].filter((side) => side !== null);
+    return (
+      fused !== null && sides.length > 0 && sides.every(({ contribution }) => contribution !== null)
+    );
+  });
+}
+
+export const searchResponseSchema = v.pipe(
+  v.variant('mode', [v.variant('fusion', [rrfSchema, weightedSchema]), singleSchema]),
+  v.check(isExplained, 'The explanation does not fit the search mode.'),
+  v.check(
+    ({ results }) => results.every((result, index) => result.rank === index + 1),
+    'Ranks must count up from 1.',
+  ),
+);
 
 export const evalSetListSchema = v.object({
   items: v.array(
@@ -99,8 +137,10 @@ export const evalSetSchema = v.object({
 
 export type Source = v.InferOutput<typeof sourceSchema>;
 export type SourceProgress = v.InferOutput<typeof sourceProgressSchema>;
-export type SearchMode = v.InferOutput<typeof searchMode>;
-export type FusionMethod = v.InferOutput<typeof fusionMethod>;
+export type SearchMode = 'keyword' | 'vector' | 'hybrid';
+export type FusionMethod = 'rrf' | 'weighted';
 export type SearchResult = v.InferOutput<typeof searchResultSchema>;
-export type SearchResponse = v.InferOutput<typeof searchResponseSchema>;
+export type SearchResponse = v.InferOutput<
+  typeof rrfSchema | typeof weightedSchema | typeof singleSchema
+>;
 export type EvalSet = v.InferOutput<typeof evalSetSchema>;
