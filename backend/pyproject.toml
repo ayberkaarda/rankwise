@@ -13,10 +13,20 @@ dependencies = [
     "pgvector>=0.5",
     "psycopg[binary]>=3.3",
     "pydantic-settings>=2.16",
+    "pypdf>=7.3.1",
+    "python-multipart>=0.0.34",
     "sqlalchemy[asyncio]>=2.1",
     "tokenizers>=0.23",
+    "tree-sitter>=0.27.0",
+    "tree-sitter-go>=0.25.0",
+    "tree-sitter-java>=0.23.5",
+    "tree-sitter-python>=0.25.0",
+    "tree-sitter-typescript>=0.23.2",
     "uvicorn>=0.57",
 ]
+
+[project.scripts]
+rankwise = "rankwise.cli:main"
 
 [dependency-groups]
 dev = [
@@ -25,7 +35,9 @@ dev = [
     "mypy>=2.4",
     "pytest>=9.2",
     "pytest-asyncio>=1.5",
+    "pyyaml>=6.0.4",
     "ruff>=0.17",
+    "types-pyyaml>=6.0.12.20261206",
 ]
 
 [build-system]
@@ -39,6 +51,8 @@ packages = ["src/rankwise"]
 line-length = 100
 target-version = "py312"
 src = [".", "src"]
+# Sample input for the chunkers, not code of this project.
+extend-exclude = ["tests/fixtures"]
 
 [tool.ruff.lint]
 select = ["ASYNC", "B", "C4", "E", "F", "I", "N", "PT", "RUF", "S", "SIM", "UP", "W"]
@@ -49,6 +63,7 @@ select = ["ASYNC", "B", "C4", "E", "F", "I", "N", "PT", "RUF", "S", "SIM", "UP",
 [tool.mypy]
 strict = true
 files = ["src", "tests", "migrations"]
+exclude = ["^tests/fixtures/"]
 mypy_path = "src"
 explicit_package_bases = true
 warn_unreachable = true
