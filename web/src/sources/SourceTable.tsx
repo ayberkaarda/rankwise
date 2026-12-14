@@ -58,6 +58,12 @@ function SourceRow({ source, progress, onOpen, onRetry }: SourceRowProps) {
   const { id, kind, name, uri, status, commit_sha: commit, ingested_at: ingestedAt } = source;
   const kindsId = `kinds-${id}`;
   const languages = languageList(source.languages);
+  const reason = progress?.error ?? null;
+  // A source can be ready although some of its files could not be read.
+  const partly = status === 'ready' && reason !== null;
+  const incomplete = status === 'failed' || partly;
+  let note = status === 'failed' ? reason : null;
+  if (partly) note = `Ready to search, but not complete: ${reason}`;
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -81,40 +87,40 @@ function SourceRow({ source, progress, onOpen, onRetry }: SourceRowProps) {
           ) : (
             <span className="meta">Uploaded document</span>
           )}
-          {status === 'failed' && progress?.error && (
-            <span className="small reason">{progress.error}</span>
-          )}
-          {status === 'failed' && kind === 'repo' && (
-            <button
-              className="txt"
-              type="button"
-              aria-disabled={busy}
-              onClick={() => {
-                if (!busy) void run(() => onRetry(source));
-              }}
-            >
-              Try again
-            </button>
-          )}
-          {status === 'failed' && kind === 'doc' && (
-            <a className="txt" href="#add">
-              Upload it again
-            </a>
-          )}
-          {status === 'ready' && (
-            <button
-              className="txt"
-              type="button"
-              aria-expanded={open}
-              aria-controls={kindsId}
-              onClick={() => {
-                setOpen(!open);
-                if (!open) void run(() => onOpen(id));
-              }}
-            >
-              {open ? 'Hide chunks by kind' : 'Show chunks by kind'}
-            </button>
-          )}
+          {note && <span className="small reason">{note}</span>}
+          <span className="row-actions">
+            {incomplete && kind === 'repo' && (
+              <button
+                className="txt"
+                type="button"
+                aria-disabled={busy}
+                onClick={() => {
+                  if (!busy) void run(() => onRetry(source));
+                }}
+              >
+                Try again
+              </button>
+            )}
+            {incomplete && kind === 'doc' && (
+              <a className="txt" href="#add">
+                Upload it again
+              </a>
+            )}
+            {status === 'ready' && (
+              <button
+                className="txt"
+                type="button"
+                aria-expanded={open}
+                aria-controls={kindsId}
+                onClick={() => {
+                  setOpen(!open);
+                  if (!open && !progress) void run(() => onOpen(id));
+                }}
+              >
+                {open ? 'Hide chunks by kind' : 'Show chunks by kind'}
+              </button>
+            )}
+          </span>
           {problem && (
             <span className="small reason" role="alert">
               {problem}

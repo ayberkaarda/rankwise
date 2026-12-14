@@ -148,8 +148,10 @@
   margin-top: 6px;
 }
 
-.table a.txt {
-  display: inline-block;
+.table .row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s-5);
 }
 
 .table .commit {
