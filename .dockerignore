@@ -1,5 +1,6 @@
 # Allow list: only what the images need enters the build context.
 *
+!demo/corpus
 !backend/pyproject.toml
 !backend/uv.lock
 !backend/alembic.ini
