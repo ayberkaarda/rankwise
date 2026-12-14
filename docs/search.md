@@ -17,7 +17,7 @@ response says about every result. The code is in [`rankwise/search`](../backend/
 
 ## Request
 
-`GET /api/search`
+`GET /api/search`, with the access token as a bearer token or from a signed-in browser ([Sign-in](ARCHITECTURE.md#sign-in)).
 
 | Parameter | Default | Meaning |
 |---|---|---|
@@ -29,7 +29,8 @@ response says about every result. The code is in [`rankwise/search`](../backend/
 | `source` | all | Id of the only source to search |
 
 ```sh
-curl -s -G http://localhost:8480/api/search \
+AUTH="Authorization: Bearer $(docker compose -f deploy/docker-compose.yml run --rm -T roles access-token)"
+curl -s -H "$AUTH" -G http://localhost:8480/api/search \
   --data-urlencode 'q=add random jitter to the delay' -d mode=hybrid -d k=5
 ```
 
@@ -197,6 +198,7 @@ Every error has the body `{"error": {"code", "message"}}`.
 
 | Status | Code | When |
 |---|---|---|
+| 401 | `unauthenticated` | The access token is missing or wrong, or the session has ended. Checked before everything below |
 | 422 | `validation_error` | Empty or too long query, `k` or `alpha` out of range, unknown mode |
 | 503 | `service_unavailable` | Vector or hybrid mode while the embedding model is not available. Keyword mode still works |
 | 503 | `search_timeout` | The search took longer than 10 seconds |

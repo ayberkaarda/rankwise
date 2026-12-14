@@ -79,7 +79,7 @@ neither inverse document frequency nor the average document length.
 flowchart LR
   B["Browser"] -->|":5480"| P["gateway-app<br/>passes ports on"] --> W["web<br/>nginx, static files"]
   W -->|"/api"| A["api<br/>FastAPI, embedding model in the image"]
-  R["roles<br/>creates roles and passwords,<br/>then exits"] -->|"socket"| D
+  R["roles<br/>creates the access token,<br/>roles and passwords, then exits"] -->|"socket"| D
   M["migrate<br/>alembic upgrade head, grants rights,<br/>then exits"] --> D[("db<br/>PostgreSQL 16 + pgvector")]
   A --> D
   S["seed<br/>queues the demo corpus and experiment,<br/>then exits"] --> D
@@ -92,8 +92,8 @@ the migration succeeded. `web` waits for a healthy `api`. No container runs as r
 
 **Roles.** `roles` is the only one that works as the superuser. It gets in through the Unix socket of the
 database, which is a volume that no other container has, and it has no network. At the first start it makes
-three passwords, each in a volume of its own. The services get them as files, never as environment
-variables.
+three passwords and the [access token](#sign-in), each in a volume of its own. The services get them as files. Only a token that
+somebody chose is in an environment variable as well.
 
 | Role | Used by | Rights |
 |---|---|---|
@@ -123,11 +123,13 @@ things stay open. The collector and the database can reach each other. And on Do
 use its way out to reach the ports on the host. `scripts/check-isolation.sh` tries all of this on a running
 stack.
 
-**Security.** When an authenticated reverse proxy terminates TLS, have it send a loopback `Host` such as
+**Reverse proxy.** When a reverse proxy terminates TLS, have it send a loopback `Host` such as
 `127.0.0.1:5480` to the bundled nginx and preserve the browser's `Sec-Fetch-Site` and `Origin` headers.
 The API accepts writes marked `same-origin` or `none` through that proxy. Without `Sec-Fetch-Site`, a
 supplied `Origin` must match the forwarded `Host` name and port, so serving those requests on a public
 hostname requires passing that name with its explicit HTTPS port and allowing it in nginx and the API.
+If the proxy sends `X-Forwarded-Proto: https`, the cookie of a session is marked as secure. Otherwise set
+`RANKWISE_SESSION_COOKIE_SECURE=true` for the API.
 
 `GET /api/health` answers 200 when the database is at the migration this code was built for and the
 embedding model passed a real inference at startup. Otherwise it answers 503. That response
@@ -138,6 +140,39 @@ because the body names the part that failed.
 experiment over the default variants. `worker` starts after `seed`. Seeding again on the next start does
 nothing as long as the corpus, the chunking settings and the golden set are the same. The experiment is
 queued once per version of the golden set.
+
+## Sign-in
+
+One access token opens the whole installation. There are no accounts, because Rankwise is for one person or a small
+group who trust each other. `rankwise/api/auth.py` and `rankwise/api/routers/session.py` contain all of it.
+
+**Token.** The API reads `RANKWISE_ACCESS_TOKEN`, or the file that `RANKWISE_ACCESS_TOKEN_FILE` names if the variable is empty.
+In Compose, `roles` writes that file: with the variable if there is one, otherwise with 32 random bytes, once.
+`docker compose -f deploy/docker-compose.yml run --rm -T roles access-token` prints it. Programs send it as `Authorization: Bearer <token>`.
+
+**Session.** A browser exchanges the token for a session, so that no page has to keep the token where a script could read it.
+
+| Request | Answer |
+|---|---|
+| `POST /api/session` with `{"token": "..."}` | 204 and the cookie `rankwise_session`, or 401 `invalid_token`. After ten wrong tokens within a minute 429 `too_many_attempts` with `Retry-After`, also for the right token |
+| `GET /api/session` | 200 with `{"signed_in": true}` or `false` |
+| `DELETE /api/session` | 204. The session ends, also for copies of the cookie |
+
+The cookie is `HttpOnly`, `SameSite=Strict`, limited to `/api` and lasts twelve hours. Its value is random and has no relation to the
+token. The API keeps a hash of it in memory. A restart therefore ends all sessions, and so does another token, which is read at the
+start. Several API processes side by side would not know each other's sessions.
+
+**Order.** A request passes these checks before it is routed: the host name (421), the origin of a write (403 `cross_site_request`), the
+credentials (401 `unauthenticated` with `WWW-Authenticate: Bearer`). So a cookie never counts for a write from another site. If there is an
+`Authorization` header, only that counts. Open without credentials are `GET /api/health`, `/api/session`, and the API reference with its
+files and its schema. Addresses that do not exist answer 401 as well.
+
+**Localhost.** Browsers keep cookies per host and not per port. Every program that answers on some port of `localhost` gets the cookie of
+Rankwise for addresses below `/api`, if the browser opens them, and can set cookies that Rankwise gets. `SameSite` does not help, because
+another port is the same site. What does: the API refuses writes from another port, reads from there are unreadable without CORS headers,
+and the gateway removes all cookies before Grafana, Prometheus, Tempo and the collector. What remains is a server of somebody else that
+you open yourself on `localhost`. It would receive a working session. `127.0.0.1` is a different host to the browser, so using one name
+for Rankwise and the other for everything else separates them.
 
 ## Ingestion
 
@@ -198,6 +233,9 @@ limit of its container allows for.
 | An index that fills the disk | All sources together have a budget of chunks and of text. A source that does not fit fails and keeps its earlier version |
 | Requests that keep the database busy | Every statement of a request has a time limit |
 | A worker that takes the machine down | Compose limits its memory, its processes and its `/tmp` |
+| Someone without the access token | Every request is refused before it is routed and before its body is read, unless its route is on a short list. A test compares that list with the routes of the application. Without a token of 24 characters, the API does not start |
+| Guessing the token | A random one has 256 bits. After ten wrong ones in a minute, signing in stops for everybody until the minute is over. Requests with a wrong bearer token are not slowed down, because the right one must always work, so a token of your own should be as hard to guess as a random one |
+| A stolen or planted cookie | The session is random and kept in the API as a hash, ends after twelve hours or by signing out, and cannot be read by scripts. A second cookie of the same name does not hide the right one. Other sites, and other ports of the same host, cannot use it for writes |
 | Leaking internals | Only prepared messages reach the user. Git failure logs contain the subcommand and exit status only |
 | Queries and documents in logs | nginx logs requests without their query, and nothing in its error log, because each of its messages about a request quotes the query. The status of the API is in the access log instead |
 | Foreign code in the API reference | Swagger UI is part of the repository and served by the API, under a policy that allows scripts from this origin only |

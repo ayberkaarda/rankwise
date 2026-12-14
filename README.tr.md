@@ -40,6 +40,7 @@ Kayıt, birlikte gelen demo derlemiyle çalışan gerçek uygulamayı gösterir.
 - **Sıra haritası.** İlk on sonuç, anahtar kelime ve vektör sıralarına giden çizgilerle. Bir sonucun üzerine gelince onun çizgileri öne çıkar.
 - **Sorgu sözdizimi.** `"bir ifade"` zorunludur, `-kelime` dışlanır, `OR` seçenekleri ayırır; düz kelimeler isteğe bağlıdır, yani eksik tek bir kelime sonuçları boşaltmaz. İfadeler ve dışlamalar vektör tarafı için de geçerlidir ([Query syntax](docs/search.md#query-syntax)).
 - **Depolar ve belgeler.** Herkese açık Git depoları URL ile, Markdown, PDF ve metin dosyaları yüklenerek eklenir; hem sayfadan hem API'den ([docs/ingestion.md](docs/ingestion.md)).
+- **Oturum açma.** Kurulumun tek bir erişim anahtarı vardır ve ilk başlatmada üretilir. Sayfa onu oturuma çevirir, betikler ise başlık olarak gönderir ([Sign-in](docs/ARCHITECTURE.md#sign-in)).
 - **Arka planda içe alma.** Ayrı bir worker indirir, ayrıştırır, vektörleri hesaplar ve kaydeder; kaynaklar sayfası ilerlemeyi gösterir. Zaten indekslenmiş bir commit yeniden gönderilirse baştan işlenmez.
 - **Deneyler.** Mod, birleştirme, ağırlık, RRF sabiti ve aday sayısı için en fazla on iki varyant, etiketli bir sorgu kümesi üzerinde çalışır. Sayfa; nDCG, recall, MRR ve gecikmeyi, en iyi tekil moda göre farkı aralığıyla, sorgu türüne göre puanları ve her biri kendi aramasına bağlanan sorgu sorgu kazanç ve kayıpları gösterir ([Evaluation](docs/ARCHITECTURE.md#evaluation)).
 - **Kendi sorgu kümeniz.** Sorguları ve doğru parçaların anahtarlarını içeren bir YAML dosyası `rankwise load-golden` ile denetlenip yüklenir. Komut kaynak kimliğini, adresini veya benzersiz adını kabul eder ve seçilen kaynağı yazdırır ([Your own queries](docs/benchmarks.md#your-own-queries)).
@@ -122,6 +123,12 @@ Anahtar kelime tarafı PostgreSQL'in `ts_rank_cd` işlevini kullanır; bu, eşle
 ## Ekran görüntüleri
 
 Demo derlemiyle çalışan yığından, headless bir tarayıcıyla alınmıştır.
+
+### Oturum açma
+
+İlk sayfa kurulumun erişim anahtarını ister ve onu yazdıran komutu gösterir. Tarayıcıdaki oturum bundan sonra on iki saat açık kalır.
+
+![Koyu temada oturum açma sayfası: erişim anahtarını yazdıran komut, yanında Show düğmesiyle anahtar alanı, Sign in düğmesi ve oturumun 12 saat açık kalacağı notu; amber ve mor iki çizgi alanın önünde birleşiyor](docs/images/app/14-sign-in.png)
 
 ### Hibrit arama
 
@@ -227,33 +234,45 @@ docker compose -f deploy/docker-compose.yml up --build --detach --wait
 bash scripts/smoke.sh
 ```
 
-Compose; PostgreSQL'i, API'yi, bir worker'ı, web uygulamasını ve gözlemlenebilirlik servislerini başlatır, demo derlemini de deneyiyle birlikte kuyruğa ekler. `scripts/smoke.sh` çalışan yığını kontrol eder, derlem indekslenip ölçülene kadar bekler ve sonuç tablosunu yazar. Bu iş işlemcide yapılır: boştaki bir masaüstü makinede yaklaşık bir buçuk dakika, küçük ya da meşgul bir makinede birkaç dakika sürer. Ardından <http://localhost:5480> adresini açın.
+Compose; PostgreSQL'i, API'yi, bir worker'ı, web uygulamasını ve gözlemlenebilirlik servislerini başlatır, demo derlemini de deneyiyle birlikte kuyruğa ekler. `scripts/smoke.sh` çalışan yığını kontrol eder, derlem indekslenip ölçülene kadar bekler ve sonuç tablosunu yazar. Bu iş işlemcide yapılır: boştaki bir masaüstü makinede yaklaşık bir buçuk dakika, küçük ya da meşgul bir makinede birkaç dakika sürer.
 
-| Servis | Adres |
-|---|---|
-| Web uygulaması | <http://localhost:5480> |
-| API | <http://localhost:8480/api/health> |
-| API başvurusu | <http://localhost:8480/api/docs> |
-| PostgreSQL | `127.0.0.1:55480` |
-| Grafana | <http://localhost:3480> |
-| Prometheus | <http://localhost:9480> |
-| Tempo | <http://localhost:3482/ready> (trace API'si, sayfası yok) |
-| OpenTelemetry collector | <http://localhost:4480> (HTTP üzerinden OTLP kabul eder) |
-
-Komut satırından arayın:
+Sayfa da API de bir erişim anahtarı ister. İlk başlatmada rastgele bir anahtar üretilir; şu komut onu yazar:
 
 ```sh
+docker compose -f deploy/docker-compose.yml run --rm -T roles access-token
+```
+
+<http://localhost:5480> adresini açıp bu anahtarla oturum açın. Oturum on iki saat ya da API yeniden başlayana kadar açık kalır.
+
+| Servis | Adres | Erişim |
+|---|---|---|
+| Web uygulaması | <http://localhost:5480> | Erişim anahtarıyla açılan oturum |
+| API | <http://localhost:8480/api> | Bearer token olarak erişim anahtarı. [`/api/health`](http://localhost:8480/api/health) herkese açık |
+| API başvurusu | <http://localhost:8480/api/docs> | Açık. İstekleri denemek için *Authorize* düğmesine erişim anahtarı girilir |
+| PostgreSQL | `127.0.0.1:55480` | İlk başlatmada üretilen parola |
+| Grafana | <http://localhost:3480> | Giriş yok, salt okunur |
+| Prometheus | <http://localhost:9480> | Giriş yok |
+| Tempo | <http://localhost:3482/ready> (trace API'si, sayfası yok) | Giriş yok |
+| OpenTelemetry collector | <http://localhost:4480> (HTTP üzerinden OTLP kabul eder) | Giriş yok |
+
+Anahtarı kendiniz seçmek isterseniz başlatmadan önce ortamda ya da `deploy/.env` dosyasında `RANKWISE_ACCESS_TOKEN` değişkenini tanımlayın: en az 24 yazdırılabilir ASCII karakteri, boşluksuz. Rastgele yeni bir anahtar için yukarıdaki komuta `--new` ekleyin ve API'yi `docker compose -f deploy/docker-compose.yml restart api` ile yeniden başlatın. İki durumda da bütün oturumlar kapanır.
+
+Komut satırından arayın. `AUTH`, bu ve sonraki bütün örneklerde kullanılan başlığı tutar:
+
+```sh
+AUTH="Authorization: Bearer $(docker compose -f deploy/docker-compose.yml run --rm -T roles access-token)"
+
 # Hybrid search with rank fusion, the default
-curl -s -G http://localhost:8480/api/search \
+curl -s -H "$AUTH" -G http://localhost:8480/api/search \
   --data-urlencode 'q=stop retrying after a maximum number of attempts' -d k=3
 
 # Weighted fusion, 70 % vector
-curl -s -G http://localhost:8480/api/search \
+curl -s -H "$AUTH" -G http://localhost:8480/api/search \
   --data-urlencode 'q=stop retrying after a maximum number of attempts' \
   -d fusion=weighted -d alpha=0.7 -d k=3
 
 # Keyword search only, with a required phrase and an excluded word
-curl -s -G http://localhost:8480/api/search \
+curl -s -H "$AUTH" -G http://localhost:8480/api/search \
   --data-urlencode 'q="exponential backoff" -jitter' -d mode=keyword -d k=3
 ```
 
@@ -261,23 +280,23 @@ Kendi kaynaklarınızı ekleyin; burada bir depo ve bir belge:
 
 ```sh
 # Both answer 202 with the id of the source
-curl -s http://localhost:8480/api/sources -H 'Content-Type: application/json' \
+curl -s -H "$AUTH" http://localhost:8480/api/sources -H 'Content-Type: application/json' \
   -d '{"kind": "repo", "uri": "https://github.com/sethvargo/go-retry"}'
-curl -s http://localhost:8480/api/sources -F file=@docs/ARCHITECTURE.md
+curl -s -H "$AUTH" http://localhost:8480/api/sources -F file=@docs/ARCHITECTURE.md
 
 # All sources, and the progress of one (use an id returned above)
-curl -s http://localhost:8480/api/sources
-curl -s http://localhost:8480/api/sources/<source-id>/status
+curl -s -H "$AUTH" http://localhost:8480/api/sources
+curl -s -H "$AUTH" http://localhost:8480/api/sources/<source-id>/status
 ```
 
 Stratejileri demonun etiketli sorgularında karşılaştırın; aynı işi sayfadaki *New experiment* de yapar:
 
 ```sh
 # The query sets, with their ids
-curl -s http://localhost:8480/api/eval-sets
+curl -s -H "$AUTH" http://localhost:8480/api/eval-sets
 
 # Start an experiment (answers 202 with its id)
-curl -s http://localhost:8480/api/experiments -H 'Content-Type: application/json' -d '{
+curl -s -H "$AUTH" http://localhost:8480/api/experiments -H 'Content-Type: application/json' -d '{
   "name": "Three modes",
   "eval_set_id": "<eval-set-id>",
   "variants": [
@@ -287,7 +306,7 @@ curl -s http://localhost:8480/api/experiments -H 'Content-Type: application/json
   ]}'
 
 # Its progress, and its results when it is done
-curl -s http://localhost:8480/api/experiments/<experiment-id>
+curl -s -H "$AUTH" http://localhost:8480/api/experiments/<experiment-id>
 ```
 
 Yığını durdurup verilerini silin:
@@ -296,7 +315,7 @@ Yığını durdurup verilerini silin:
 docker compose -f deploy/docker-compose.yml down --volumes
 ```
 
-**Eski bir sürümden mi geliyorsunuz?** Yığını yukarıdaki gibi başlatın. Veriler korunur: tablolar yeni sahibine geçer ve eski sabit parola `rankwise` geçersiz olur. Geri dönüş yoktur, çünkü eski sürümler o parolaya ihtiyaç duyar. Docker bütün adres havuzlarının dolu olduğunu söylerse `docker network prune` kullanılmayan ağları siler.
+**Eski bir sürümden mi geliyorsunuz?** Yığını yukarıdaki gibi başlatın. Veriler korunur: tablolar yeni sahibine geçer ve eski sabit parola `rankwise` geçersiz olur. Geri dönüş yoktur, çünkü eski sürümler o parolaya ihtiyaç duyar. API artık erişim anahtarı ister; kendi betikleriniz de onu göndermelidir. Docker bütün adres havuzlarının dolu olduğunu söylerse `docker network prune` kullanılmayan ağları siler.
 
 ### Kaynaktan çalıştırma
 
@@ -311,6 +330,7 @@ docker compose -f deploy/docker-compose.yml run --rm roles
 ```sh
 # API on port 8480
 export RANKWISE_DATABASE_URL="$(docker compose -f deploy/docker-compose.yml run --rm -T roles database-url)"
+export RANKWISE_ACCESS_TOKEN="$(docker compose -f deploy/docker-compose.yml run --rm -T roles access-token)"
 cd backend
 uv sync
 uv run python -m rankwise.embedding.artifacts   # downloads the pinned model into .models/
@@ -333,7 +353,7 @@ npm ci
 npm run dev
 ```
 
-Veritabanı parolası her kurulumda farklıdır; `database-url` adresi parolasıyla birlikte yazar. Kaynaktan çalışırken iki süreç de tabloların sahibi olan rolle bağlanır ve Linux dışında ayrıştırma sürecinin sandbox'ı yoktur ([Güvenlik notları](#güvenlik-notları)). `--loop` seçeneği yalnızca Windows'ta gerekir; psycopg orada varsayılan olay döngüsünü kullanamaz. Ayarlar [docs/search.md](docs/search.md#settings) ve [docs/ingestion.md](docs/ingestion.md#limits-and-settings) dosyalarında listelenir.
+Veritabanı parolası ve erişim anahtarı her kurulumda farklıdır. `database-url` adresi parolasıyla birlikte, `access-token` ise anahtarı yazar; sayfada da bu anahtarla oturum açılır. API anahtarsız başlamaz. Kaynaktan çalışırken iki süreç de tabloların sahibi olan rolle bağlanır ve Linux dışında ayrıştırma sürecinin sandbox'ı yoktur ([Güvenlik notları](#güvenlik-notları)). `--loop` seçeneği yalnızca Windows'ta gerekir; psycopg orada varsayılan olay döngüsünü kullanamaz. Ayarlar [docs/search.md](docs/search.md#settings) ve [docs/ingestion.md](docs/ingestion.md#limits-and-settings) dosyalarında listelenir.
 
 ## Gözlemlenebilirlik
 
@@ -393,7 +413,10 @@ npm ci
 npm run lint && npm run format:check && npm run typecheck && npm test && npm run build
 npx playwright install --only-shell chromium   # once
 npm run e2e                                    # headless, against the build with a mocked API
-RANKWISE_WEB_URL=http://127.0.0.1:5480 npm run e2e   # the same tests against a fresh running stack
+
+# The same tests against a fresh running stack
+export RANKWISE_ACCESS_TOKEN="$(docker compose -f ../deploy/docker-compose.yml run --rm -T roles access-token)"
+RANKWISE_WEB_URL=http://127.0.0.1:5480 npm run e2e
 
 docker rm --force --volumes rankwise-test-db
 ```
@@ -406,13 +429,15 @@ Tek bir workflow, `CI`, pull request'lerde ve `main` dalına yapılan push'larda
 
 - **backend:** Ruff, biçim denetimi, katı modda mypy; ardından pgvector'lü PostgreSQL ve gerçek embedding modeliyle bütün testler.
 - **web:** Node.js 24 üzerinde ESLint, Prettier, tip denetimi, birim testleri, derleme ve headless tarayıcı testleri.
-- **images and smoke test:** kabuk betiklerini ShellCheck ile, her imajın digest'iyle sabitlendiğini de bir betikle denetler, imajları derler, bütün Compose yığınını başlatır ve `scripts/smoke.sh` betiğini çalıştırır; betik demo derlemi içe alınıp deneyi bitene kadar bekler, sonra bir aramayı Tempo ve Prometheus'ta izler. Ardından `scripts/check-isolation.sh`, container'ların yapamaması gerekenleri içeriden dener.
+- **images and smoke test:** kabuk betiklerini ShellCheck ile, her imajın digest'iyle sabitlendiğini de bir betikle denetler, imajları derler, bütün Compose yığınını başlatır ve `scripts/smoke.sh` betiğini çalıştırır; betik oturum açıp kapatır, demo derlemi içe alınıp deneyi bitene kadar bekler, sonra bir aramayı Tempo ve Prometheus'ta izler. Ardından `scripts/check-isolation.sh`, container'ların yapamaması gerekenleri içeriden dener.
 
 ## Güvenlik notları
 
-Rankwise kendi makinenizde çalışmak için tasarlandı. **Giriş ekranı yoktur:** porta ulaşan herkes her şeyde arama yapabilir, kaynak ekleyebilir ve deney başlatabilir.
+Rankwise kendi makinenizde çalışmak için tasarlandı. **Tek bir erişim anahtarı vardır, kullanıcı hesabı yoktur:** anahtarı bilen herkes her şeyde arama yapabilir, kaynak ekleyebilir ve deney başlatabilir.
 
-- **Yalnızca loopback.** Compose bütün portları `127.0.0.1` adresine bağlar; kendi giriş ekranları olmayan Grafana, Prometheus, Tempo ve collector da buna dahildir. Nginx yalnızca loopback adreslerini ve adlarını kabul eder, API ise `RANKWISE_ALLOWED_HOSTS` JSON listesindeki adlarla tam eşleşme arar. Başka biri erişebilmeden önce öne kimlik doğrulaması yapan bir reverse proxy koyun.
+- **Oturum açma.** Sağlık kontrolü, oturum açmanın kendisi ve API başvurusu dışında API'nin her adresi anahtar ya da oturum ister. Anahtar rastgeledir ya da sizin seçtiğiniz en az 24 karakterdir. Tarayıcı, hiçbir betiğin okuyamadığı ve anahtar hakkında bilgi vermeyen bir çerezde rastgele bir oturum kimliği alır. Bir dakika içinde on yanlış anahtar girilirse yeni oturum açmak bir süre durur, oturumu açık olanlar çalışmaya devam eder. Anahtarlar ve oturumlar hiçbir loga, trace'e ya da metriğe girmez.
+- **Çerezler port ayırmaz.** Tarayıcı, `localhost` çerezlerini `localhost` üzerindeki her porta gönderir. Bu yüzden başka bir programın orada, `/api` altındaki bir adreste sunduğu sayfayı açarsanız oturumunuz ona da gider. Oturumunuz açıkken `localhost` üzerinde güvenmediğiniz bir şey açmayın ya da Rankwise için `http://127.0.0.1:5480` adresini kullanın; tarayıcı için bu ayrı bir host'tur. Böyle bir sayfa kendi başına Rankwise'da bir şey değiştiremez, çünkü API başka bir porttan gelen yazma isteklerini reddeder.
+- **Yalnızca loopback.** Compose bütün portları `127.0.0.1` adresine bağlar; Grafana, Prometheus, Tempo ve collector da buna dahildir. Bu dördünde giriş yoktur; makinenizdeki her program ve her kullanıcı ölçümleri okuyabilir. Nginx yalnızca loopback adreslerini ve adlarını kabul eder, API ise `RANKWISE_ALLOWED_HOSTS` JSON listesindeki adlarla tam eşleşme arar. Sayfayı başkalarının erişimine açmadan önce önüne TLS kullanan bir reverse proxy koyun; yoksa anahtar ve oturum ağdan okunabilir biçimde geçer.
 - **Veritabanı.** Migration'ların, API'nin ve worker'ın ayrı birer rolü vardır; her rol yalnızca ihtiyaç duyduğu haklara sahiptir ve hiçbiri superuser değildir. Parolalar ilk başlatmada üretilir ve her container yalnızca kendi parolasını okuyabilir. Superuser ağ üzerinden giriş yapamaz.
 - **Ağlar.** Container'lar ayrı ağlardadır: worker Grafana'ya ve API'ye, web sunucusu ise API dışında hiçbir şeye ulaşamaz. İnternete yalnızca worker, Git için çıkabilir. Docker Desktop'ta bu çıkış, makinenizdeki portlara da ulaşır.
 - **Container'lar.** Hiçbiri root olarak çalışmaz. API, worker, web sunucusu ve veritabanı capability'siz ve salt okunur dosya sistemiyle çalışır; süreç sayıları, ilk üçünde ayrıca bellek sınırlıdır.
@@ -449,6 +474,7 @@ Ele alınan bütün tehditler ve alınan önlemler [docs/ARCHITECTURE.md](docs/A
 - **Kaynak güncellenirken sonuçlar eski kalabilir.** Güncelleme başarıyla bitene kadar aramalar önceden indekslenmiş sürümü kullanır. Güncelleme başarısız olursa bu durum bir sonraki başarılı güncellemeye kadar sürer.
 - **Yalnızca herkese açık depolar.** Varsayılan dal okunur; dal seçimi ve bir Git sunucusunda oturum açma yoktur.
 - **Kaynaklar ve deneyler silinemez.** Bunları kaldırmak henüz ne sayfadan ne de API'den mümkün.
+- **Herkes için tek anahtar.** Hesap, rol ve yetki ayrımı yoktur; kimin ne yaptığı da kaydedilmez. Oturumlar API'nin belleğinde durur, yeniden başlatınca kapanır.
 - **Aynı anda tek iş.** Worker ya bir içe almayı ya da bir deneyi yürütür, ikisini birden yürütmez; böylece ölçülen süreler bozulmaz. İçe almalar normalde önceliklidir, başlamaya hazır bir deneye en geç üç içe almadan sonra sıra gelir. Sürmekte olan bir deney, bekleyen içe almalara en fazla iki kez yol verir.
 
 ## Proje yapısı

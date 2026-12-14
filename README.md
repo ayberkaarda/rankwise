@@ -40,6 +40,7 @@ The recording shows the real app with the bundled demo corpus. The same question
 - **Rank map.** The first ten results with lines to their keyword and vector ranks. Pointing at a result follows its lines.
 - **Query syntax.** `"a phrase"` is required, `-word` is excluded, `OR` separates alternatives, and plain words are optional, so one missing word does not empty the results. Phrases and exclusions hold for the vector side too ([Query syntax](docs/search.md#query-syntax)).
 - **Repositories and documents.** Public Git repositories by URL, and Markdown, PDF and text files by upload, from the page or the API ([docs/ingestion.md](docs/ingestion.md)).
+- **Sign-in.** One access token for the installation, made at the first start. The page turns it into a session, scripts send it as a header ([Sign-in](docs/ARCHITECTURE.md#sign-in)).
 - **Background ingestion.** A separate worker fetches, parses, embeds and stores, and the sources page follows its progress. Submitting a commit that is already indexed does not process it again.
 - **Experiments.** Up to twelve variants of mode, fusion, weight, RRF constant and candidates run over a set of labelled queries. The page shows nDCG, recall, MRR and latency, the difference to the best single mode with its interval, the scores by kind of query, and the wins and losses query by query, each with a link to its search ([Evaluation](docs/ARCHITECTURE.md#evaluation)).
 - **Your own query sets.** A YAML file with queries and the keys of the right chunks is checked and loaded with `rankwise load-golden`, which accepts a source ID, address or unambiguous name and prints the selected source ([Your own queries](docs/benchmarks.md#your-own-queries)).
@@ -122,6 +123,12 @@ The keyword side uses PostgreSQL's `ts_rank_cd`, a cover density ranking. It is 
 ## Screenshots
 
 Taken from the running stack with the demo corpus, in a headless browser.
+
+### Sign-in
+
+The first page asks for the access token of the installation and shows the command that prints it. After that, the browser stays signed in for twelve hours.
+
+![Sign-in page in the dark theme: the command that prints the access token, a field for it with a Show button, the button Sign in and the note that you stay signed in for 12 hours; an amber and a violet line meet in front of the field](docs/images/app/14-sign-in.png)
 
 ### Hybrid search
 
@@ -227,33 +234,45 @@ docker compose -f deploy/docker-compose.yml up --build --detach --wait
 bash scripts/smoke.sh
 ```
 
-Compose starts PostgreSQL, the API, a worker, the web app and the observability services, and queues the demo corpus with its experiment. `scripts/smoke.sh` checks the running stack, waits until the corpus is indexed and measured, and prints the table of results. That is CPU work: about a minute and a half on a quiet desktop machine, and several minutes on a small or busy one. Then open <http://localhost:5480>.
+Compose starts PostgreSQL, the API, a worker, the web app and the observability services, and queues the demo corpus with its experiment. `scripts/smoke.sh` checks the running stack, waits until the corpus is indexed and measured, and prints the table of results. That is CPU work: about a minute and a half on a quiet desktop machine, and several minutes on a small or busy one.
 
-| Service | Address |
-|---|---|
-| Web app | <http://localhost:5480> |
-| API | <http://localhost:8480/api/health> |
-| API reference | <http://localhost:8480/api/docs> |
-| PostgreSQL | `127.0.0.1:55480` |
-| Grafana | <http://localhost:3480> |
-| Prometheus | <http://localhost:9480> |
-| Tempo | <http://localhost:3482/ready> (trace API, no pages) |
-| OpenTelemetry collector | <http://localhost:4480> (accepts OTLP over HTTP) |
-
-Search from the command line:
+The page and the API ask for an access token. The first start makes a random one, and this prints it:
 
 ```sh
+docker compose -f deploy/docker-compose.yml run --rm -T roles access-token
+```
+
+Open <http://localhost:5480> and sign in with it. The browser then stays signed in for twelve hours, or until the API restarts.
+
+| Service | Address | Access |
+|---|---|---|
+| Web app | <http://localhost:5480> | Access token, exchanged for a session |
+| API | <http://localhost:8480/api> | Access token as a bearer token. [`/api/health`](http://localhost:8480/api/health) is open |
+| API reference | <http://localhost:8480/api/docs> | Open. *Authorize* takes the access token for trying requests |
+| PostgreSQL | `127.0.0.1:55480` | Password, made at the first start |
+| Grafana | <http://localhost:3480> | No login, read only |
+| Prometheus | <http://localhost:9480> | No login |
+| Tempo | <http://localhost:3482/ready> (trace API, no pages) | No login |
+| OpenTelemetry collector | <http://localhost:4480> (accepts OTLP over HTTP) | No login |
+
+To choose the token yourself, set `RANKWISE_ACCESS_TOKEN` in the environment or in `deploy/.env` before the start, with at least 24 printable ASCII characters and no spaces. For another random one, add `--new` to the command above and restart the API with `docker compose -f deploy/docker-compose.yml restart api`. Either way, all sessions end.
+
+Search from the command line. `AUTH` holds the header for this and all examples below:
+
+```sh
+AUTH="Authorization: Bearer $(docker compose -f deploy/docker-compose.yml run --rm -T roles access-token)"
+
 # Hybrid search with rank fusion, the default
-curl -s -G http://localhost:8480/api/search \
+curl -s -H "$AUTH" -G http://localhost:8480/api/search \
   --data-urlencode 'q=stop retrying after a maximum number of attempts' -d k=3
 
 # Weighted fusion, 70 % vector
-curl -s -G http://localhost:8480/api/search \
+curl -s -H "$AUTH" -G http://localhost:8480/api/search \
   --data-urlencode 'q=stop retrying after a maximum number of attempts' \
   -d fusion=weighted -d alpha=0.7 -d k=3
 
 # Keyword search only, with a required phrase and an excluded word
-curl -s -G http://localhost:8480/api/search \
+curl -s -H "$AUTH" -G http://localhost:8480/api/search \
   --data-urlencode 'q="exponential backoff" -jitter' -d mode=keyword -d k=3
 ```
 
@@ -261,23 +280,23 @@ Add sources of your own, here a repository and a document:
 
 ```sh
 # Both answer 202 with the id of the source
-curl -s http://localhost:8480/api/sources -H 'Content-Type: application/json' \
+curl -s -H "$AUTH" http://localhost:8480/api/sources -H 'Content-Type: application/json' \
   -d '{"kind": "repo", "uri": "https://github.com/sethvargo/go-retry"}'
-curl -s http://localhost:8480/api/sources -F file=@docs/ARCHITECTURE.md
+curl -s -H "$AUTH" http://localhost:8480/api/sources -F file=@docs/ARCHITECTURE.md
 
 # All sources, and the progress of one (use an id returned above)
-curl -s http://localhost:8480/api/sources
-curl -s http://localhost:8480/api/sources/<source-id>/status
+curl -s -H "$AUTH" http://localhost:8480/api/sources
+curl -s -H "$AUTH" http://localhost:8480/api/sources/<source-id>/status
 ```
 
 Compare strategies over the labelled queries of the demo, or use *New experiment* on the page:
 
 ```sh
 # The query sets, with their ids
-curl -s http://localhost:8480/api/eval-sets
+curl -s -H "$AUTH" http://localhost:8480/api/eval-sets
 
 # Start an experiment (answers 202 with its id)
-curl -s http://localhost:8480/api/experiments -H 'Content-Type: application/json' -d '{
+curl -s -H "$AUTH" http://localhost:8480/api/experiments -H 'Content-Type: application/json' -d '{
   "name": "Three modes",
   "eval_set_id": "<eval-set-id>",
   "variants": [
@@ -287,7 +306,7 @@ curl -s http://localhost:8480/api/experiments -H 'Content-Type: application/json
   ]}'
 
 # Its progress, and its results when it is done
-curl -s http://localhost:8480/api/experiments/<experiment-id>
+curl -s -H "$AUTH" http://localhost:8480/api/experiments/<experiment-id>
 ```
 
 Stop the stack and delete its data:
@@ -296,7 +315,7 @@ Stop the stack and delete its data:
 docker compose -f deploy/docker-compose.yml down --volumes
 ```
 
-**Coming from an earlier version?** Start the stack as above. Its data stays: the tables go to their new owner, and the old fixed password `rankwise` stops working. The way back is closed, because earlier versions need that password. If Docker says that all its address pools are in use, `docker network prune` removes the networks that nothing uses.
+**Coming from an earlier version?** Start the stack as above. Its data stays: the tables go to their new owner, and the old fixed password `rankwise` stops working. The way back is closed, because earlier versions need that password. The API now needs an access token, so scripts of your own have to send it. If Docker says that all its address pools are in use, `docker network prune` removes the networks that nothing uses.
 
 ### Running from source
 
@@ -311,6 +330,7 @@ docker compose -f deploy/docker-compose.yml run --rm roles
 ```sh
 # API on port 8480
 export RANKWISE_DATABASE_URL="$(docker compose -f deploy/docker-compose.yml run --rm -T roles database-url)"
+export RANKWISE_ACCESS_TOKEN="$(docker compose -f deploy/docker-compose.yml run --rm -T roles access-token)"
 cd backend
 uv sync
 uv run python -m rankwise.embedding.artifacts   # downloads the pinned model into .models/
@@ -333,7 +353,7 @@ npm ci
 npm run dev
 ```
 
-The password of the database is different in every installation, and `database-url` prints the address with it. From source, both processes work as the owner of the tables, and outside Linux the parser process has no sandbox ([Security notes](#security-notes)). The `--loop` option is needed on Windows only, where psycopg cannot use the default event loop. The settings are listed in [docs/search.md](docs/search.md#settings) and [docs/ingestion.md](docs/ingestion.md#limits-and-settings).
+The password of the database and the access token are different in every installation. `database-url` prints the address with the password, and `access-token` the token, with which you also sign in to the page. The API does not start without one. From source, both processes work as the owner of the tables, and outside Linux the parser process has no sandbox ([Security notes](#security-notes)). The `--loop` option is needed on Windows only, where psycopg cannot use the default event loop. The settings are listed in [docs/search.md](docs/search.md#settings) and [docs/ingestion.md](docs/ingestion.md#limits-and-settings).
 
 ## Observability
 
@@ -393,7 +413,10 @@ npm ci
 npm run lint && npm run format:check && npm run typecheck && npm test && npm run build
 npx playwright install --only-shell chromium   # once
 npm run e2e                                    # headless, against the build with a mocked API
-RANKWISE_WEB_URL=http://127.0.0.1:5480 npm run e2e   # the same tests against a fresh running stack
+
+# The same tests against a fresh running stack
+export RANKWISE_ACCESS_TOKEN="$(docker compose -f ../deploy/docker-compose.yml run --rm -T roles access-token)"
+RANKWISE_WEB_URL=http://127.0.0.1:5480 npm run e2e
 
 docker rm --force --volumes rankwise-test-db
 ```
@@ -406,13 +429,15 @@ One workflow, `CI`, runs on pull requests and on pushes to `main`, with a read-o
 
 - **backend:** Ruff, the format check, mypy in strict mode, then all tests against PostgreSQL with pgvector and the real embedding model.
 - **web:** on Node.js 24, ESLint, Prettier, the type check, unit tests, the build and the headless browser tests.
-- **images and smoke test:** checks the shell scripts with ShellCheck and that every image is pinned by its digest, builds the images, starts the whole Compose stack and runs `scripts/smoke.sh`, which waits until the demo corpus is ingested and its experiment is done, then follows a search through Tempo and Prometheus. `scripts/check-isolation.sh` then tries from inside the containers what they must not be able to do.
+- **images and smoke test:** checks the shell scripts with ShellCheck and that every image is pinned by its digest, builds the images, starts the whole Compose stack and runs `scripts/smoke.sh`, which signs in and out, waits until the demo corpus is ingested and its experiment is done, then follows a search through Tempo and Prometheus. `scripts/check-isolation.sh` then tries from inside the containers what they must not be able to do.
 
 ## Security notes
 
-Rankwise is meant for your own machine. **There is no sign-in:** whoever reaches the port can search everything, add sources and start experiments.
+Rankwise is meant for your own machine. **There is one access token and no accounts:** whoever has it can search everything, add sources and start experiments.
 
-- **Loopback only.** Compose binds every port to `127.0.0.1`, also those of Grafana, Prometheus, Tempo and the collector, which have no login either. Nginx accepts only loopback host names and addresses, and the API allows exact host names from `RANKWISE_ALLOWED_HOSTS` (a JSON list). Put a reverse proxy with authentication in front before anyone else can reach it.
+- **Sign-in.** Every address of the API needs the token or a session, apart from the health check, the sign-in itself and the API reference. The token is random, or at least 24 characters that you choose. The browser gets a random session in a cookie that no script can read and that says nothing about the token. After ten wrong tokens in a minute, signing in waits, while whoever is signed in can go on working. Tokens and sessions are in no log, trace or metric.
+- **Cookies know no ports.** A browser sends the cookies of `localhost` to every port of `localhost`. So a page that another program serves there, on an address below `/api`, receives your session if you open it. Open nothing on `localhost` that you do not trust while you are signed in, or use `http://127.0.0.1:5480` for Rankwise: to a browser, that is another host. Such a page cannot change anything in Rankwise by itself, because the API refuses writes that come from another port.
+- **Loopback only.** Compose binds every port to `127.0.0.1`, also those of Grafana, Prometheus, Tempo and the collector. Those four have no login, so every program and every user of your machine can read the measurements. Nginx accepts only loopback host names and addresses, and the API allows exact host names from `RANKWISE_ALLOWED_HOSTS` (a JSON list). Before anyone else can reach the page, put a reverse proxy with TLS in front, because the token and the session would otherwise cross the network readable.
 - **Database.** The migrations, the API and the worker each have a role of their own, with the rights they need and no superuser among them. Their passwords are made at the first start, and each container can read only its own. The superuser cannot log in over the network.
 - **Networks.** The containers are on separate networks, so the worker cannot reach Grafana or the API, and the web server reaches the API only. The worker alone has a way to the internet, for Git. On Docker Desktop, that way also leads to the ports on your machine.
 - **Containers.** None runs as root. The API, the worker, the web server and the database have no capabilities, a read-only file system and limits on processes, the first three also on memory.
@@ -449,6 +474,7 @@ Every threat that was considered, with the answer to it, is listed in [docs/ARCH
 - **Results can be out of date while a source is updated.** Until the update has succeeded, searches use the version indexed before. After a failed update that stays so until the next successful one.
 - **Public repositories only.** The default branch is read; there is no choice of branch and no sign-in to a Git host.
 - **Sources and experiments cannot be deleted.** Neither the page nor the API can remove one yet.
+- **One token for everybody.** There are no accounts, roles or rights, and no record of who did what. Sessions are kept in the memory of the API, so a restart ends them.
 - **One job at a time.** The worker runs an ingestion or an experiment, never both, so that measured times are not disturbed. Ingestions normally go first, and a claimable experiment gets a turn after at most three ingestions. A running experiment steps aside for waiting ingestions at most twice.
 
 ## Project structure
