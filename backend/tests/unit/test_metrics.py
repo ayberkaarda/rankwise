@@ -92,9 +92,9 @@ def test_percentile_handles_constant_values_and_extreme_finite_endpoints() -> No
 def test_summary_statistics_handle_singletons_and_reject_empty_samples() -> None:
     assert mean([7.5]) == 7.5
     assert percentile([7.5], 95) == 7.5
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="at least one data point"):
         mean([])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="at least one value"):
         percentile([], 50)
 
 
