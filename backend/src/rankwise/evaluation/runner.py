@@ -1,8 +1,8 @@
 """Run a claimed experiment: one pass for quality, then several for latency.
 
 All searches run one after another, so that variants never compete for the processor. Within a pass,
-each query goes through all variants before the next one, in an order that rotates. A disturbance of
-the machine therefore hits all variants alike, and none profits from always following another.
+each query goes through all variants before the next one, in the balanced order of `schedule`. A
+disturbance of the machine therefore hits all variants alike, and so does the benefit of warm caches.
 
 A source that waits for its ingestion goes first. The run then drops what it has and starts over, so
 that no experiment mixes latencies from before and after the index grew.
@@ -12,6 +12,7 @@ import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator, Iterator
+from dataclasses import dataclass
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -35,6 +36,7 @@ from rankwise.evaluation.queue import (
     PlannedQuery,
     QueryResult,
 )
+from rankwise.evaluation.schedule import variant_order
 from rankwise.evaluation.variants import RESULTS, Variant
 from rankwise.ingest.pipeline import fingerprint
 from rankwise.jobs import JobLimits, run_job
@@ -95,13 +97,14 @@ class ExperimentRunner:
             await connection.execute(text("ANALYZE chunk"))
         progress = _Progress(self._queue, claim, plan)
 
-        # It warms the caches up too, so its latencies are not used.
-        responses = {
-            (variant.label, query.key): await self._search(plan, variant, query)
+        # It warms the caches up too, so its latencies are not used. The responses hold the text of
+        # all results, so only their scores are kept.
+        scores = {
+            (variant.label, query.key): _score(query, await self._search(plan, variant, query))
             async for variant, query in progress.searches(0)
         }
         await self._queue.check_source(plan.source)
-        latencies: dict[tuple[str, str], list[float]] = {key: [] for key in responses}
+        latencies: dict[tuple[str, str], list[float]] = {key: [] for key in scores}
         for number in range(1, TIMING_PASSES + 1):
             async for variant, query in progress.searches(number):
                 response = await self._search(plan, variant, query)
@@ -109,10 +112,10 @@ class ExperimentRunner:
             await self._queue.check_source(plan.source)
 
         results = [
-            _score(
+            _result(
                 variant,
                 query,
-                responses[variant.label, query.key],
+                scores[variant.label, query.key],
                 latencies[variant.label, query.key],
             )
             for variant in plan.variants
@@ -208,26 +211,45 @@ class _Progress:
 
 def _in_order(plan: Plan, number: int) -> Iterator[tuple[Variant, PlannedQuery]]:
     for index, query in enumerate(plan.queries):
-        shift = (number + index) % len(plan.variants)
-        for variant in plan.variants[shift:] + plan.variants[:shift]:
-            yield variant, query
+        order = variant_order(len(plan.variants), query=index, number=number, passes=TIMING_PASSES)
+        for variant in order:
+            yield plan.variants[variant], query
 
 
-def _score(
-    variant: Variant, query: PlannedQuery, response: SearchResponse, latencies: list[float]
-) -> QueryResult:
+@dataclass(frozen=True, slots=True)
+class _Score:
+    recall_at_5: float
+    recall_at_10: float
+    mrr_at_10: float
+    ndcg_at_10: float
+    first_relevant_rank: int | None
+
+
+def _score(query: PlannedQuery, response: SearchResponse) -> _Score:
     retrieved = [result.chunk_key for result in response.results]
+    return _Score(
+        recall_at_5=recall_at_k(retrieved, query.relevant, 5),
+        recall_at_10=recall_at_k(retrieved, query.relevant, 10),
+        mrr_at_10=reciprocal_rank_at_k(retrieved, query.relevant, 10),
+        ndcg_at_10=ndcg_at_k(retrieved, query.relevant, 10),
+        first_relevant_rank=first_relevant_rank(retrieved, query.relevant),
+    )
+
+
+def _result(
+    variant: Variant, query: PlannedQuery, score: _Score, latencies: list[float]
+) -> QueryResult:
     return QueryResult(
         variant_label=variant.label,
         query=query,
         measurement=QueryMeasurement(
             query_id=query.key,
             category=query.category,
-            recall_at_5=recall_at_k(retrieved, query.relevant, 5),
-            recall_at_10=recall_at_k(retrieved, query.relevant, 10),
-            mrr_at_10=reciprocal_rank_at_k(retrieved, query.relevant, 10),
-            ndcg_at_10=ndcg_at_k(retrieved, query.relevant, 10),
+            recall_at_5=score.recall_at_5,
+            recall_at_10=score.recall_at_10,
+            mrr_at_10=score.mrr_at_10,
+            ndcg_at_10=score.ndcg_at_10,
             latencies_ms=tuple(latencies),
         ),
-        first_relevant_rank=first_relevant_rank(retrieved, query.relevant),
+        first_relevant_rank=score.first_relevant_rank,
     )
