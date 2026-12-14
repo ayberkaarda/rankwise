@@ -45,6 +45,7 @@ Paths are relative to `demo/corpus`, with forward slashes: `go-retry/backoff.go#
 - The second and later definitions with the same key in a file get `~2`, `~3` in source order. This covers
   Java overloads, Python property setters (`success_threshold` is the getter, `success_threshold~2` the
   setter), and Python `@overload` and TypeScript overload signatures, which count as definitions.
+- A literal `~` in a name is doubled (`run~2` becomes `run~~2`), so it cannot be mistaken for an overload suffix.
 - A TypeScript arrow function assigned to a top-level `const` is a symbol: `fullJitterGenerator`.
 - Keys are case-sensitive. `Limiter.Wait` and `Limiter.wait` are different chunks in `rate.go`.
 
