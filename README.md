@@ -336,7 +336,7 @@ Evaluation experiments, benchmarks and a Grafana stack are in progress and not p
 - **Names are single words.** `withJitter` is one word to the keyword side, so `jitter` does not find it there, and a file path is one word as well, so a folder name does not select the files in it ([Query syntax](docs/search.md#query-syntax)).
 - **Long chunks have partial vectors.** The model reads 512 tokens. In the demo corpus, 39 of 1,425 chunks are longer, and their vector covers the beginning only.
 - **Four programming languages.** Code in other languages is skipped, and so are files with syntax errors. Constants, variables and type aliases have no chunk of their own.
-- **A source is missing while it is updated.** Submitting a source again takes it out of the results until the update has succeeded. After a failed update it stays out until the next successful one.
+- **Results can be out of date while a source is updated.** Until the update has succeeded, searches use the version indexed before. After a failed update that stays so until the next successful one.
 - **Public repositories only.** The default branch is read; there is no choice of branch and no sign-in to a Git host.
 - **Sources cannot be deleted.** Neither the page nor the API can remove one yet.
 

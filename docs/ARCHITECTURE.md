@@ -108,8 +108,8 @@ repository is its URL without `.git`, and that of a document is its file name. S
 re-ingests it. The worker compares a fingerprint of the content (commit SHA or file hash), the settings
 and versions that shape the chunks, and the model with the one stored next to the chunks, and stops
 there if they are equal. Otherwise it replaces all chunks of the source in one transaction, so no
-search sees a mixture. A failed update keeps the old chunks. Searches cover `ready` sources only, so a source is left
-out from the moment it is submitted again until its update has succeeded.
+search sees a mixture. Searches cover whatever is stored and do not look at the status, so a source is found
+as it was last ingested while its update waits or runs, and after a failed one.
 
 **Queue.** The `source` row is the job. Experiments use the same protocol (`rankwise/jobs.py`). A worker claims it with `FOR UPDATE SKIP LOCKED` and writes a
 token and a lease, which it keeps extending. If the worker dies, the lease runs out and another worker
@@ -161,7 +161,9 @@ limit of its container allows for.
 `rankwise load-golden <file> --source <name>` stores a golden set, which belongs to one source. A stored
 set never changes. Loading another version of the file adds a new set and retires the old one, so that
 finished experiments keep the labels they were measured with. `POST /api/experiments` queues a run of one
-set over up to twelve variants, and the worker executes it after all waiting ingestions.
+set over up to twelve variants, and the worker executes it after all waiting ingestions. If a source is
+submitted during a run, the experiment steps aside within about a second, drops what it has and starts over
+after the ingestion. It does so twice at most. The third attempt runs to its end, and ingestions wait for it.
 
 **Before the run.** The source must be completely ingested, with the settings and the model that the
 worker uses now. Every relevant chunk key must exist in it. Otherwise the experiment fails and names the
@@ -184,9 +186,9 @@ not adjusted for comparing several variants.
 
 **Interruptions.** Results are stored in one transaction at the end, together with the status. A worker
 that dies leaves nothing behind, and the next one starts over. If the source gets other content in the
-meantime, the experiment fails. If it was merely submitted again, it was missing from the search for a
-moment, so the run starts over. The content is recognised by its fingerprint, and a new submission by its
-time. Both are checked after every pass and, with the source locked, when the results are stored.
+meantime, the experiment fails. An update that changes nothing, or that fails, does not matter, because it
+leaves the chunks alone. The fingerprint and the time of the last ingestion tell the difference. They are
+checked after every pass and, with the source locked, when the results are stored.
 
 **Provenance.** Each result keeps the fingerprint of the source, the chunking settings, the model revision,
 the versions of the database and the code, a digest of the code, and the processor. The detail response
