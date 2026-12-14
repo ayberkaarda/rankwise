@@ -1,0 +1,22 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      httpMethod: POST
+      timeInterval: 5s
+      # A dot on a latency panel opens the search behind it. A link to Explore would not work,
+      # because viewers have no access to it.
+      exemplarTraceIdDestinations:
+        - name: trace_id
+          url: /d/rankwise-trace/search-trace?var-trace=$${__value.raw}
+          urlDisplayLabel: Open the trace
+
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    url: http://tempo:3200

@@ -1,0 +1,45 @@
+# Receives everything from the API and the worker, and passes it on: metrics to Prometheus, which
+# fetches them here, and traces to Tempo.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # First, so that it refuses data before the container runs into its memory limit.
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 75
+    spike_limit_percentage: 20
+
+exporters:
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    # The format that can carry exemplars, the links from a latency bucket to a trace.
+    enable_open_metrics: true
+    # The series of a process that is gone disappear after this time.
+    metric_expiration: 2m
+  otlp_grpc/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+    sending_queue:
+      batch:
+        flush_timeout: 1s
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [otlp_grpc/tempo]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [prometheus]
