@@ -188,9 +188,15 @@ limit of its container allows for.
 | Files that take the parser over | Before the first file, the process applies a seccomp filter to itself, which lets about forty system calls through: memory, reading and writing its two pipes, the clock, and ending. It cannot open sockets or files, start programs, or signal other processes. If the filter cannot be applied, nothing is parsed. Its replies are JSON that is limited in size and checked field by field |
 | A worker or an API that is taken over | Neither is a superuser or owns a table, each knows the password of its own role only, and they are on separate networks |
 | Small files that expand | Limits on PDF pages, on the text repeated between chunks, and on chunks per source |
-| Large or many uploads | The body is counted while it arrives and refused at the limit. The queue and the stored bytes are limited |
+| Large or many uploads | The body is counted while it arrives and refused at the limit. At most eight arrive at the same time, the ninth is refused before its body is read. The queue and the stored bytes are limited |
+| An index that fills the disk | All sources together have a budget of chunks and of text. A source that does not fit fails and keeps its earlier version |
+| Requests that keep the database busy | Every statement of a request has a time limit |
 | A worker that takes the machine down | Compose limits its memory, its processes and its `/tmp` |
 | Leaking internals | Only prepared messages reach the user. Causes go to the log |
+| Queries and documents in logs | nginx logs requests without their query, and nothing in its error log, because each of its messages about a request quotes the query. The status of the API is in the access log instead |
+| Foreign code in the API reference | Swagger UI is part of the repository and served by the API, under a policy that allows scripts from this origin only |
+| Images that change under the same tag | Every image is pinned by its digest, and CI fails if one is not |
+| False measurements | Not prevented: the collector accepts them from every process on the host. Nothing in Rankwise depends on them |
 
 The seccomp filter needs Linux, on x86-64 or 64-bit ARM. All containers have that, also those of Docker Desktop.
 When the worker runs from source on Windows or macOS, the parser process starts with an empty environment and has

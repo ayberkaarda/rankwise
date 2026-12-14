@@ -233,7 +233,7 @@ Compose starts PostgreSQL, the API, a worker, the web app and the observability 
 |---|---|
 | Web app | <http://localhost:5480> |
 | API | <http://localhost:8480/api/health> |
-| API reference | <http://localhost:8480/api/docs> (loads its scripts from a CDN) |
+| API reference | <http://localhost:8480/api/docs> |
 | PostgreSQL | `127.0.0.1:55480` |
 | Grafana | <http://localhost:3480> |
 | Prometheus | <http://localhost:9480> |
@@ -406,7 +406,7 @@ One workflow, `CI`, runs on pull requests and on pushes to `main`, with a read-o
 
 - **backend:** Ruff, the format check, mypy in strict mode, then all tests against PostgreSQL with pgvector and the real embedding model.
 - **web:** on Node.js 24, ESLint, Prettier, the type check, unit tests, the build and the headless browser tests.
-- **images and smoke test:** checks the shell scripts with ShellCheck, builds the images, starts the whole Compose stack and runs `scripts/smoke.sh`, which waits until the demo corpus is ingested and its experiment is done, then follows a search through Tempo and Prometheus. `scripts/check-isolation.sh` then tries from inside the containers what they must not be able to do.
+- **images and smoke test:** checks the shell scripts with ShellCheck and that every image is pinned by its digest, builds the images, starts the whole Compose stack and runs `scripts/smoke.sh`, which waits until the demo corpus is ingested and its experiment is done, then follows a search through Tempo and Prometheus. `scripts/check-isolation.sh` then tries from inside the containers what they must not be able to do.
 
 ## Security notes
 
@@ -420,8 +420,8 @@ Rankwise is meant for your own machine. **There is no sign-in:** whoever reaches
 - **Repository content.** The commit is read from a bare repository. Nothing is checked out, so hooks, filters, submodules and symbolic links have no effect.
 - **Files.** Each one is parsed in a child process without credentials, with a deadline. On Linux, and so in the containers, it has a memory limit of 1 GiB, and a seccomp filter leaves it nothing but computing: no network, no files, no other processes. On Windows and macOS, when run from source, it has neither the limit nor the filter.
 - **Page.** Search results show text from any repository, so the Content Security Policy lets the page load and run only its own files.
-- **Telemetry.** Metrics, traces and logs contain no query, document text, file name or URL, and they stay in the stack.
-- **Limits.** Uploads, downloads, files, text, chunks, waiting jobs and the time of a search are all bounded ([Limits and settings](docs/ingestion.md#limits-and-settings)).
+- **Telemetry.** Metrics, traces and logs contain no query, document text, file name or URL, and they stay in the stack. The collector takes measurements from every process on your machine, so a local program can add false ones. Do not rely on the dashboard as evidence.
+- **Limits.** Uploads, downloads, files, text, waiting jobs, the size of the whole index and the time of a request to the database are all bounded ([Limits and settings](docs/ingestion.md#limits-and-settings)).
 
 Every threat that was considered, with the answer to it, is listed in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#untrusted-input).
 
@@ -473,7 +473,7 @@ rankwise/
 │   ├── database/          PostgreSQL image with the script that creates the roles
 │   ├── gateway/           The relay behind the ports on the host
 │   └── observability/     Collector, Prometheus, Tempo, and Grafana with its dashboards
-├── scripts/               smoke.sh and check-isolation.sh for a running stack
+├── scripts/               smoke.sh and check-isolation.sh for a running stack, and a check that images are pinned
 ├── docs/                  Architecture, search, ingestion, benchmarks, observability, decision records, screenshots
 └── .github/workflows/     CI: backend, web, images and smoke test
 ```

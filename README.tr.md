@@ -233,7 +233,7 @@ Compose; PostgreSQL'i, API'yi, bir worker'ı, web uygulamasını ve gözlemleneb
 |---|---|
 | Web uygulaması | <http://localhost:5480> |
 | API | <http://localhost:8480/api/health> |
-| API başvurusu | <http://localhost:8480/api/docs> (betiklerini bir CDN'den yükler) |
+| API başvurusu | <http://localhost:8480/api/docs> |
 | PostgreSQL | `127.0.0.1:55480` |
 | Grafana | <http://localhost:3480> |
 | Prometheus | <http://localhost:9480> |
@@ -406,7 +406,7 @@ Tek bir workflow, `CI`, pull request'lerde ve `main` dalına yapılan push'larda
 
 - **backend:** Ruff, biçim denetimi, katı modda mypy; ardından pgvector'lü PostgreSQL ve gerçek embedding modeliyle bütün testler.
 - **web:** Node.js 24 üzerinde ESLint, Prettier, tip denetimi, birim testleri, derleme ve headless tarayıcı testleri.
-- **images and smoke test:** kabuk betiklerini ShellCheck ile denetler, imajları derler, bütün Compose yığınını başlatır ve `scripts/smoke.sh` betiğini çalıştırır; betik demo derlemi içe alınıp deneyi bitene kadar bekler, sonra bir aramayı Tempo ve Prometheus'ta izler. Ardından `scripts/check-isolation.sh`, container'ların yapamaması gerekenleri içeriden dener.
+- **images and smoke test:** kabuk betiklerini ShellCheck ile, her imajın digest'iyle sabitlendiğini de bir betikle denetler, imajları derler, bütün Compose yığınını başlatır ve `scripts/smoke.sh` betiğini çalıştırır; betik demo derlemi içe alınıp deneyi bitene kadar bekler, sonra bir aramayı Tempo ve Prometheus'ta izler. Ardından `scripts/check-isolation.sh`, container'ların yapamaması gerekenleri içeriden dener.
 
 ## Güvenlik notları
 
@@ -420,8 +420,8 @@ Rankwise kendi makinenizde çalışmak için tasarlandı. **Giriş ekranı yoktu
 - **Depo içeriği.** Commit, çalışma dizini olmayan (bare) bir depodan okunur. Hiçbir dosya diske açılmaz; bu yüzden hook'ların, filtrelerin, submodule'lerin ve sembolik bağların etkisi olmaz.
 - **Dosyalar.** Her biri, kimlik bilgisi taşımayan bir alt süreçte, süre sınırıyla ayrıştırılır. Linux'ta, yani container'larda, bu sürecin 1 GiB bellek sınırı vardır ve bir seccomp filtresi ona hesaplama dışında bir şey bırakmaz: ağ, dosya ve başka süreçler kapalıdır. Windows ve macOS'ta kaynaktan çalıştırıldığında ne bu sınır ne de filtre vardır.
 - **Sayfa.** Arama sonuçları herhangi bir depodan gelen metni gösterir; bu yüzden Content Security Policy sayfanın yalnızca kendi dosyalarını yükleyip çalıştırmasına izin verir.
-- **Telemetri.** Metriklere, trace'lere ve loglara sorgu, belge metni, dosya adı ya da URL girmez; hepsi yığının içinde kalır.
-- **Sınırlar.** Yüklemeler, indirmeler, dosyalar, metin, parçalar, bekleyen işler ve bir aramanın süresi sınırlıdır ([Limits and settings](docs/ingestion.md#limits-and-settings)).
+- **Telemetri.** Metriklere, trace'lere ve loglara sorgu, belge metni, dosya adı ya da URL girmez; hepsi yığının içinde kalır. Collector, makinenizdeki her süreçten ölçüm kabul eder; yerel bir program yanlış ölçüm gönderebilir. Dashboard'u kanıt olarak kullanmayın.
+- **Sınırlar.** Yüklemeler, indirmeler, dosyalar, metin, bekleyen işler, bütün indeksin boyutu ve bir isteğin veritabanında geçirdiği süre sınırlıdır ([Limits and settings](docs/ingestion.md#limits-and-settings)).
 
 Ele alınan bütün tehditler ve alınan önlemler [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#untrusted-input) dosyasında listelenir.
 
@@ -473,7 +473,7 @@ rankwise/
 │   ├── database/          Rolleri oluşturan betikle birlikte PostgreSQL imajı
 │   ├── gateway/           Makinedeki portların arkasındaki aktarıcı
 │   └── observability/     Collector, Prometheus, Tempo ve dashboard'larıyla Grafana
-├── scripts/               Çalışan bir yığın için smoke.sh ve check-isolation.sh
+├── scripts/               Çalışan bir yığın için smoke.sh ve check-isolation.sh, imajların sabitlendiğini denetleyen bir betik
 ├── docs/                  Mimari, arama, içe alma, benchmark'lar, gözlemlenebilirlik, karar kayıtları, ekran görüntüleri
 └── .github/workflows/     CI: backend, web, imajlar ve smoke testi
 ```

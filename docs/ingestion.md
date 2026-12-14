@@ -146,6 +146,11 @@ the demo corpus this concerns 39 of 1,425 chunks.
 | `RANKWISE_CHUNK_OVERLAP` | `200` | Characters shared by neighbouring prose chunks |
 | `RANKWISE_MAX_UPLOAD_BYTES` | 20 MiB | One uploaded document |
 | `RANKWISE_MAX_STORED_UPLOAD_BYTES` | 1 GiB | All stored documents together |
+| `RANKWISE_MAX_CONCURRENT_UPLOADS` | `8` | Uploads that arrive at the same time. nginx has the same limit, in `deploy/nginx.conf` |
+| `RANKWISE_UPLOAD_TIMEOUT_SECONDS` | `120` | Time for one upload to arrive |
+| `RANKWISE_MAX_INDEX_CHUNKS` | `250000` | Chunks of all sources together |
+| `RANKWISE_MAX_INDEX_BYTES` | 1 GiB | Text, keys and headers of all chunks together |
+| `RANKWISE_STATEMENT_TIMEOUT_SECONDS` | `10` | One statement of an API request. Searches have a [limit of their own](search.md#settings) |
 | `RANKWISE_MAX_UNFINISHED_JOBS` | `100` | Sources that wait or run |
 | `RANKWISE_MAX_PDF_PAGES` | `500` | Pages of a PDF |
 | `RANKWISE_MAX_REPO_BYTES` | 200 MiB | Download of a repository |
@@ -160,7 +165,7 @@ the demo corpus this concerns 39 of 1,425 chunks.
 | `RANKWISE_WORKER_LEASE_SECONDS` | `60` | Time after which the source of a vanished worker is taken over |
 | `RANKWISE_WORKER_MAX_ATTEMPTS` | `3` | Attempts before a source whose worker keeps vanishing fails |
 
-Byte values are given to the variables as plain numbers. Upload and queue limits are read by the API, all others by the worker. A changed chunk size applies to a
+Byte values are given to the variables as plain numbers. The limits on uploads, the queue and statements are read by the API, all others by the worker. A changed chunk size applies to a
 source the next time it is submitted. In Compose, add the variables to the `environment` of the service.
 
 ## Errors
@@ -170,7 +175,13 @@ source the next time it is submitted. In Compose, add the variables to the `envi
 | 413 | The upload is too large |
 | 415 | The document is not Markdown, PDF or text, or the request is neither JSON nor a form |
 | 422 | The URL is not acceptable, or the file is empty, binary or not a PDF despite its name |
-| 429 | Too many sources are unfinished. `Retry-After` says when to try again |
+| 408 | The upload took too long to arrive |
+| 429 | Too many sources are unfinished, or too many documents are being uploaded. `Retry-After` says when to try again |
+| 503 | The database took too long to answer. `Retry-After` says when to try again |
 | 507 | The stored documents would take too much space |
+
+**A full index.** The worker adds up the index in the transaction that replaces the chunks of a source. The chunks that are replaced
+do not count. If the new version does not fit, the source becomes `failed`, `error` gives the numbers, and the version that was
+indexed before stays searchable. A source may always be replaced by a smaller version, also after a limit was lowered.
 
 Problems that only the worker can find, such as a repository that does not exist, make the source `failed`, with the reason in `error`.
