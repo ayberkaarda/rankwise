@@ -4,6 +4,9 @@ set -euo pipefail
 
 web_url="${WEB_URL:-http://127.0.0.1:5480}"
 api_url="${API_URL:-http://127.0.0.1:8480}"
+prometheus_url="${PROMETHEUS_URL:-http://127.0.0.1:9480}"
+tempo_url="${TEMPO_URL:-http://127.0.0.1:3482}"
+grafana_url="${GRAFANA_URL:-http://127.0.0.1:3480}"
 wait_seconds="${SMOKE_WAIT_SECONDS:-120}"
 # Embedding the demo corpus is CPU work, which takes minutes on a small machine.
 ingest_wait_seconds="${SMOKE_INGEST_WAIT_SECONDS:-600}"
@@ -62,6 +65,48 @@ check_demo_corpus() {
   pass "demo corpus is ingested: $count chunks, $body"
 }
 
+# How many searches of the API Prometheus knows of: hybrid ones that ran every stage.
+count_searches() {
+  local query body
+  query='min(sum by (search_stage) (rankwise_search_stage_duration_seconds_count'
+  query+='{job="rankwise-api",search_mode="hybrid"}))'
+  body="$(curl --silent --show-error --fail --max-time 10 --get "$prometheus_url/api/v1/query" \
+    --data-urlencode "query=$query")" || fail "Prometheus: request failed"
+  grep -oE '"[0-9]+"\]' <<<"$body" | tr -d '"]' || echo 0
+}
+
+check_telemetry() {
+  local word=smokeprobe stage trace_id trace before missing deadline=$((SECONDS + wait_seconds))
+  before="$(count_searches)"
+  trace_id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  curl --silent --show-error --fail --max-time 10 --output /dev/null \
+    --header "traceparent: 00-$trace_id-00f067aa0ba902b7-01" \
+    "$web_url/api/search?q=retry+$word&mode=hybrid" || fail "search: request failed"
+
+  while true; do
+    missing=""
+    # 404 until the trace has arrived.
+    trace="$(curl --silent --max-time 10 "$tempo_url/api/traces/$trace_id")" || trace=""
+    for stage in search embed keyword vector fuse explain; do
+      [[ "$trace" == *"\"name\":\"$stage\""* ]] || missing+=" $stage"
+    done
+    [[ -n "$missing" ]] || break
+    ((SECONDS < deadline)) || fail "the trace $trace_id of a search lacks these spans:$missing"
+    sleep 1
+  done
+  [[ "$trace" != *"$word"* ]] || fail "the trace of a search contains its query"
+  pass "a search is traced with all of its stages: $trace_id"
+
+  until (($(count_searches) > before)); do
+    ((SECONDS < deadline)) || fail "the search was not counted in Prometheus"
+    sleep 1
+  done
+  pass "the stages of a search are measured in Prometheus"
+
+  fetch "$grafana_url/api/dashboards/uid/rankwise" >/dev/null || fail "Grafana has no dashboard"
+  pass "the dashboard is there without a login"
+}
+
 wait_for "$api_url/api/health"
 wait_for "$web_url/"
 
@@ -82,3 +127,4 @@ missing="$(curl --silent --max-time 10 --write-out ' %{http_code}' "$web_url/api
 pass "unknown API route answers with the error format"
 
 check_demo_corpus
+check_telemetry

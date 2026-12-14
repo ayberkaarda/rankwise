@@ -110,6 +110,8 @@ jobs:
           load: true
           cache-from: type=gha,scope=web
           cache-to: type=gha,scope=web,mode=max
+      - name: Build the collector image
+        run: docker compose build otel-collector
       - name: Start the stack
         run: docker compose up --detach --no-build --wait --wait-timeout 180
       - name: Smoke test
