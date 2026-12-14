@@ -165,3 +165,11 @@ def test_rejects_python_object_tags() -> None:
 def test_rejects_malformed_or_multiple_documents(suffix: str) -> None:
     with pytest.raises(GoldenSetError, match="invalid YAML"):
         load_golden(_HEADER + _QUERY + suffix)
+
+
+@pytest.mark.parametrize("escape", [r"\0", r"\ud800"])
+def test_rejects_characters_that_the_database_cannot_store(escape: str) -> None:
+    text = _HEADER.replace("name: example", f'name: "a{escape}b"') + _QUERY
+    assert escape in text
+    with pytest.raises(GoldenSetError, match="cannot be stored"):
+        load_golden(text)

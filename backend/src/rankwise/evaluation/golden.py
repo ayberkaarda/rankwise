@@ -175,4 +175,7 @@ def _text(node: object, field: str, where: str) -> str:
         raise GoldenSetError(f"{where}: {field} must not be blank")
     if len(value) > MAX_TEXT_LENGTH:
         raise GoldenSetError(f"{where}: {field} exceeds the limit of {MAX_TEXT_LENGTH} characters")
+    # Escapes in a quoted YAML string can spell both, and PostgreSQL can store neither.
+    if any(char == "\0" or "\ud800" <= char <= "\udfff" for char in value):
+        raise GoldenSetError(f"{where}: {field} contains a character that cannot be stored")
     return value
