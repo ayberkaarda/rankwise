@@ -13,10 +13,11 @@ English | [Türkçe](README.tr.md)
 
 </div>
 
-> **Pre-release.** Ingestion, search and the web app work end to end: Git repositories and documents are split into chunks by syntax and by heading, embedded locally, searched by keyword, by vector or by both, and every result explains its rank. The part that measures which strategy ranks better is still being built, so this page makes no claim about it. See [Project status](#project-status).
+> **Pre-release.** Ingestion, search and the web app work end to end: Git repositories and documents are split into chunks by syntax and by heading, embedded locally, searched by keyword, by vector or by both, and every result explains its rank. Experiments over 53 labelled queries compare the strategies, and metrics, traces and a Grafana dashboard show what the stack is doing. The results are in [Benchmarks](#benchmarks), what is missing in [Known limitations](#known-limitations).
 
 **Worth a look:**
 
+- **The result is published as it came out.** Rank fusion, the default, only ties with plain vector search on the demo corpus: 0.606 against 0.606 in nDCG@10. Weighted fusion with 70 % vector is the one variant shown to be better. The variants were fixed before the first run, and each difference comes with a 95 % interval ([Benchmarks](#benchmarks), [docs/benchmarks.md](docs/benchmarks.md)).
 - **Every score can be checked by hand.** The response carries the rank, the raw score and the contribution of each side, and the page writes out the sum: `1/(60 + 8) + 1/(60 + 1) = 0.0147 + 0.0164 = 0.0311`. The bars are drawn from the same numbers ([Response](docs/search.md#response)).
 - **What rank fusion cannot do is written down.** With the usual constant of 60 and 50 candidates per side, a chunk that only one side found can never rank above one that both found, however good it is. The decision record derives it, and switching the page to weighted fusion shows the difference ([ADR-0001](docs/adr/0001-rank-based-fusion.md#one-sided-and-two-sided-hits)).
 - **Highlights come from the parser that matched.** The marked words are located with PostgreSQL's own text parser and dictionaries, not with a second guess in the browser, so `retrying` marks `retries` and a phrase is marked only where it really occurs ([Response](docs/search.md#response)).
@@ -27,9 +28,9 @@ English | [Türkçe](README.tr.md)
 
 ## Demo
 
-<img src="docs/images/app/demo.webp" alt="Recording of Rankwise: the query stop retrying after a maximum number of attempts is typed and answered in hybrid mode, a result is followed in the rank map, the mode changes to keyword, vector and back to hybrid, weighted fusion moves the results to new places, the balance is dragged towards the vector side, a result that only vector search found is shown, and the sources page lists the chunks of the demo corpus by kind" width="900">
+<img src="docs/images/app/demo.webp" alt="Recording of Rankwise: the query stop retrying after a maximum number of attempts is typed and answered in hybrid mode, a result is followed in the rank map, the mode changes to keyword, vector and back to hybrid, weighted fusion moves the results to new places, the balance is dragged towards the vector side, a result that only vector search found is shown, and then the comparison page of an experiment with the differences to vector search and their intervals, the scores by kind of query and the wins and losses per query" width="900">
 
-The recording shows the real app with the bundled demo corpus. The same question is ranked by rank fusion, by each side alone and by weighted fusion, and the results slide to their new places. `WithMaxTries` is found by the vector side only: rank fusion leaves it out of the first ten, weighted fusion brings it in.
+The recording shows the real app with the bundled demo corpus. The same question is ranked by rank fusion, by each side alone and by weighted fusion, and the results slide to their new places. `WithMaxTries` is found by the vector side only: rank fusion leaves it out of the first ten, weighted fusion brings it in. At the end, the comparison page shows how the strategies do over all 53 labelled queries.
 
 ## Features
 
@@ -40,10 +41,13 @@ The recording shows the real app with the bundled demo corpus. The same question
 - **Query syntax.** `"a phrase"` is required, `-word` is excluded, `OR` separates alternatives, and plain words are optional, so one missing word does not empty the results. Phrases and exclusions hold for the vector side too ([Query syntax](docs/search.md#query-syntax)).
 - **Repositories and documents.** Public Git repositories by URL, and Markdown, PDF and text files by upload, from the page or the API ([docs/ingestion.md](docs/ingestion.md)).
 - **Background ingestion.** A separate worker fetches, parses, embeds and stores, and the sources page follows its progress. Submitting a commit that is already indexed does not process it again.
+- **Experiments.** Up to twelve variants of mode, fusion, weight, RRF constant and candidates run over a set of labelled queries. The page shows nDCG, recall, MRR and latency, the difference to the best single mode with its interval, the scores by kind of query, and the wins and losses query by query, each with a link to its search ([Evaluation](docs/ARCHITECTURE.md#evaluation)).
+- **Your own query sets.** A YAML file with queries and the keys of the right chunks is checked and loaded with `rankwise load-golden` ([Your own queries](docs/benchmarks.md#your-own-queries)).
 - **Time per stage.** Every answer says how long embedding, both searches, the fusion and the explanation took on the server.
 - **Links to a ranking.** Query, mode, fusion, balance and source are part of the page address, and the back button steps through them.
 - **Made to be read.** A dark and a light theme, a layout for phones, keyboard and screen reader support, and no motion for those who turned it off. The browser tests check both themes at two widths with axe.
-- **A demo corpus.** Parts of fourteen open source projects about retries, rate limits and circuit breakers, 1,425 chunks, ingested on the first start ([demo/corpus](demo/corpus/README.md)).
+- **A demo corpus.** Parts of fourteen open source projects about retries, rate limits and circuit breakers, 1,425 chunks, ingested and measured on the first start ([demo/corpus](demo/corpus/README.md)).
+- **Observability.** Metrics, traces and structured logs of the API and the worker, with a ready Grafana dashboard, and without the text of any query ([docs/OBSERVABILITY.md](docs/OBSERVABILITY.md)).
 
 Non-goals: generating answers from the results, and hosting the service for several users. Rankwise finds and explains chunks.
 
@@ -59,18 +63,20 @@ flowchart TB
     Q["Search<br/>keyword and vector at the same time"]
     EQ["Query embedding<br/>ONNX Runtime"]
     FU["Fusion and explanation<br/>RRF or weighted"]
-    SRC["Sources<br/>accepts and limits"]
+    SRC["Sources and experiments<br/>accepts and limits"]
   end
   subgraph PG["PostgreSQL 16 + pgvector"]
     CH[("chunk<br/>text, tsvector (GIN), vector (HNSW)")]
-    JOB[("source<br/>state and job queue")]
+    JOB[("source, experiment<br/>state and job queue")]
   end
   subgraph Work["Worker"]
     ED["Chunk embedding<br/>ONNX Runtime"]
     PAR["Parser process<br/>tree-sitter, Markdown, PDF"]
     GIT["Git fetch<br/>nothing checked out"]
+    EXP["Experiment<br/>the same search, scored and timed"]
   end
   HOST["Public Git host"]
+  OTEL["OpenTelemetry collector<br/>Prometheus, Tempo, Grafana"]
 
   UI & CLI --> Q
   UI & CLI --> SRC
@@ -79,9 +85,12 @@ flowchart TB
   Q -- "top 50 per side" --> CH
   SRC --> JOB
   JOB -- "claim (SKIP LOCKED), lease" --> GIT
+  JOB --> EXP
   HOST -- https --> GIT
   GIT --> PAR --> ED
   ED -- "replace in one transaction" --> CH
+  EXP --> CH
+  Server & Work -. "metrics, traces" .-> OTEL
 ```
 
 **One hybrid query**
@@ -99,7 +108,7 @@ sequenceDiagram
   and vector side
     A->>E: embed the query
     E-->>A: 384 numbers
-    A->>P: cosine distance over the HNSW index, top 50
+    A->>P: nearest vectors by cosine distance, top 50
     P-->>A: vector candidates
   end
   A->>A: fuse: 1/(60 + keyword rank) + 1/(60 + vector rank)
@@ -166,7 +175,25 @@ What is indexed, with the number of chunks, the languages and the commit. A sour
 
 A repository while it is being indexed. The steps and the bar follow the worker.
 
-![Sources page while failsafe-lib/failsafe is indexed: fetch and parse are done, embed is running with 992 of 1,654 chunks, store is waiting, and the three ready sources are listed below](docs/images/app/09-ingestion.png)
+![Sources page while failsafe-lib/failsafe is indexed: fetch and parse are done, embed is running with 480 of 1,654 chunks, store is waiting, and the three ready sources are listed below](docs/images/app/09-ingestion.png)
+
+### Experiments
+
+Every experiment with its variants and its best score. The second one is the default experiment of the demo, which runs by itself on the first start.
+
+![Experiments page with two rows: Three modes, running, with the variants Keyword, Vector and Hybrid and no result yet, and Keyword, vector and hybrid, done, with six variants, the best nDCG@10 of 0.673 for Hybrid weighted 0.7 and the query set resilience](docs/images/app/11-experiments.png)
+
+### Comparison
+
+The result in one sentence, then the difference of every variant to vector search with its interval. Where a line crosses zero, the queries do not show which of the two is better, and the page says so.
+
+![Comparison page of the default experiment over 53 queries: Hybrid weighted 0.7 has the highest nDCG@10, 0.673, and is marked Better with +0.067 and an interval from +0.025 to +0.116; Hybrid weighted 0.5, Hybrid RRF, Hybrid weighted 0.3 and Keyword are marked No difference shown, with intervals that cross zero](docs/images/app/12-comparison.png)
+
+### Wins and losses
+
+One bar per query for any two variants. Pointing at a bar names the query, and the table below links every score to its search.
+
+![Wins and losses of Hybrid weighted 0.7 against Vector: 18 queries higher, 26 tied, 9 lower; the second bar is selected and shows withBackoff error delay must be < the maxDelay with 1.00 against 0.43; below, the table of queries starts where Hybrid weighted 0.7 loses most](docs/images/app/13-wins-and-losses.png)
 
 ### Narrow screens
 
@@ -181,9 +208,11 @@ At a width of 390 pixels, the settings, the rank map and the times fold into sin
 | api | [`backend/src/rankwise/api`](backend/src/rankwise/api) | Python 3.12, FastAPI, Pydantic, SQLAlchemy 2 (async) on psycopg 3 |
 | search | [`backend/src/rankwise/search`](backend/src/rankwise/search) | PostgreSQL full text search, pgvector, RRF and weighted fusion |
 | worker | [`backend/src/rankwise/ingest`](backend/src/rankwise/ingest) | Git, tree-sitter (Python, TypeScript, Go, Java), pypdf, isolated parser process |
+| evaluation | [`backend/src/rankwise/evaluation`](backend/src/rankwise/evaluation) | Recall, MRR and nDCG, paired bootstrap with NumPy, golden sets in YAML |
 | embeddings | [`backend/src/rankwise/embedding`](backend/src/rankwise/embedding) | ONNX Runtime on the CPU, `BAAI/bge-small-en-v1.5` (384 dimensions) |
-| database | [`backend/migrations`](backend/migrations) | PostgreSQL 16 with pgvector, the only stateful dependency; Alembic migrations |
+| database | [`backend/migrations`](backend/migrations) | PostgreSQL 16 with pgvector, holds all data of the app; Alembic migrations |
 | web | [`web`](web) | React 19, TypeScript 6, Vite 8, wouter, valibot, highlight.js through lowlight; served by nginx |
+| observability | [`deploy/observability`](deploy/observability) | OpenTelemetry SDK and collector, Prometheus, Tempo, Grafana |
 | tests | [`backend/tests`](backend/tests), [`web/e2e`](web/e2e) | pytest, Hypothesis, Vitest, Testing Library, Playwright with axe |
 | build and CI | [`deploy`](deploy), [`.github/workflows`](.github/workflows) | Docker Compose, uv, npm, Ruff, mypy, ESLint, Prettier, GitHub Actions |
 
@@ -198,7 +227,7 @@ docker compose -f deploy/docker-compose.yml up --build --detach --wait
 bash scripts/smoke.sh
 ```
 
-Compose starts PostgreSQL, the API, a worker and the web app, and queues the demo corpus. `scripts/smoke.sh` checks the running stack and waits until the corpus is indexed, which is CPU work: about two minutes on a desktop machine, and longer on a small or busy one. Then open <http://localhost:5480>.
+Compose starts PostgreSQL, the API, a worker, the web app and the observability services, and queues the demo corpus with its experiment. `scripts/smoke.sh` checks the running stack, waits until the corpus is indexed and measured, and prints the table of results. That is CPU work: about a minute and a half on a quiet desktop machine, and several minutes on a small or busy one. Then open <http://localhost:5480>.
 
 | Service | Address |
 |---|---|
@@ -241,6 +270,26 @@ curl -s http://localhost:8480/api/sources
 curl -s http://localhost:8480/api/sources/<source-id>/status
 ```
 
+Compare strategies over the labelled queries of the demo, or use *New experiment* on the page:
+
+```sh
+# The query sets, with their ids
+curl -s http://localhost:8480/api/eval-sets
+
+# Start an experiment (answers 202 with its id)
+curl -s http://localhost:8480/api/experiments -H 'Content-Type: application/json' -d '{
+  "name": "Three modes",
+  "eval_set_id": "<eval-set-id>",
+  "variants": [
+    {"label": "Keyword", "mode": "keyword"},
+    {"label": "Vector", "mode": "vector"},
+    {"label": "Hybrid", "mode": "hybrid"}
+  ]}'
+
+# Its progress, and its results when it is done
+curl -s http://localhost:8480/api/experiments/<experiment-id>
+```
+
 Stop the stack and delete its data:
 
 ```sh
@@ -264,8 +313,8 @@ uv run uvicorn --factory rankwise.api.app:create_app --port 8480 --loop asyncio:
 ```sh
 # Worker
 cd backend
-uv run rankwise seed-demo   # queues the demo corpus
-uv run rankwise worker      # ingests whatever is queued
+uv run rankwise seed-demo   # queues the demo corpus and its experiment
+uv run rankwise worker      # ingests and measures whatever is queued
 ```
 
 ```sh
@@ -290,6 +339,31 @@ Queries, document text, file names and URLs never get into metrics, traces or lo
 <img src="docs/images/app/grafana.png" alt="Rankwise Grafana dashboard under load: p50 and p95 of keyword, vector and hybrid searches and the number of searches at the top; p50 and p95 by mode over time with a dot per traced search; the mean time of the stages embed, keyword, vector, fuse and explain for each mode; a table of recent slow searches; requests and errors per second; ingestion queue, chunks stored per minute, runs by outcome and mean time per ingestion stage; experiment runs by outcome and jobs that lost their worker" width="900">
 
 Every metric, the trace layout, the settings and the measured overhead are in [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md).
+
+## Benchmarks
+
+Six variants over 53 labelled queries and the 1,425 chunks of the demo corpus, measured on 14 December 2026 on one desktop machine (AMD Ryzen 5 7600, Docker Desktop on Windows, PostgreSQL 16 with pgvector, nothing else running). The variants were fixed before the first run.
+
+| Variant | nDCG@10 | Recall@10 | MRR@10 | Difference to vector, 95 % interval | p50 / p95 (ms) |
+|---|---:|---:|---:|---:|---:|
+| Keyword | 0.493 | 0.533 | 0.552 | -0.112 (-0.226 to +0.004) | 12.8 / 18.9 |
+| Vector | 0.606 | 0.701 | 0.659 | | 20.6 / 31.0 |
+| Hybrid RRF (default) | 0.606 | 0.701 | 0.661 | +0.000 (-0.070 to +0.072) | 24.8 / 35.3 |
+| Hybrid weighted, 30 % vector | 0.584 | 0.648 | 0.639 | -0.022 (-0.114 to +0.076) | 25.3 / 35.8 |
+| Hybrid weighted, 50 % vector | 0.642 | 0.718 | 0.689 | +0.036 (-0.027 to +0.104) | 24.7 / 34.0 |
+| Hybrid weighted, 70 % vector | **0.673** | **0.737** | **0.730** | **+0.067 (+0.025 to +0.116)** | 22.8 / 32.5 |
+
+**The default does not win.** Rank fusion ties with vector search. Only weighted fusion with 70 % vector is shown to be better, because only its interval stays above zero.
+
+**Why.** Rank fusion gives both sides the same say. For `respond with HTTP 429 and a Retry-After header in a Node server`, that helps: keyword search has the answer 1st, vector search 6th, the fusion 1st. For `ready-made logger that reports the error and how long until the next try`, it hurts: vector search has an answer 2nd, keyword search does not find it, and the fusion puts it 14th. Weighted fusion keeps the 1st place in one case and the 2nd in the other.
+
+**Paraphrases are weak everywhere.** For the 13 questions that avoid the words of the code, no variant reaches an nDCG@10 of 0.20. Vector search is best with 0.199, and keyword search gets 0.043.
+
+Rank fusion stays the default all the same: it has no weight to tune for each corpus, and 70 % was the best of three weights on this one. If you have labelled queries, measure your own. This is one corpus with 53 queries, and each interval stands for one comparison, without a correction for making five.
+
+Quality was identical in every run. The times are from the last of three runs, whose medians differ by at most 0.8 ms per variant. `scripts/smoke.sh` prints this table for your machine, and *Run again* on the experiment repeats it.
+
+Scores by kind of query, the time of each stage, index sizes, the procedure and the limits of these numbers are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Running tests
 
@@ -320,17 +394,18 @@ One workflow, `CI`, runs on pull requests and on pushes to `main`, with a read-o
 
 - **backend:** Ruff, the format check, mypy in strict mode, then all tests against PostgreSQL with pgvector and the real embedding model.
 - **web:** on Node.js 24, ESLint, Prettier, the type check, unit tests, the build and the headless browser tests.
-- **images and smoke test:** checks the shell scripts with ShellCheck, builds both images, starts the whole Compose stack and runs `scripts/smoke.sh`, which waits until the demo corpus is ingested.
+- **images and smoke test:** checks the shell scripts with ShellCheck, builds the images, starts the whole Compose stack and runs `scripts/smoke.sh`, which waits until the demo corpus is ingested and its experiment is done, then follows a search through Tempo and Prometheus.
 
 ## Security notes
 
-Rankwise is meant for your own machine. **There is no sign-in:** whoever reaches the port can search everything and add sources.
+Rankwise is meant for your own machine. **There is no sign-in:** whoever reaches the port can search everything, add sources and start experiments.
 
-- **Loopback only.** Compose binds the web app, the API and PostgreSQL to `127.0.0.1`. The database password is a fixed demo value, and the services connect as a superuser. Change both, and put a reverse proxy with authentication in front before anyone else can reach it.
+- **Loopback only.** Compose binds every port to `127.0.0.1`, also those of Grafana, Prometheus, Tempo and the collector, which have no login either. The database password is a fixed demo value, and the services connect as a superuser. Change both, and put a reverse proxy with authentication in front before anyone else can reach it.
 - **Repository addresses.** Only `https` to a public host name, without credentials. Every resolved address must be public, and Git is pinned to the addresses that were checked, so a second DNS answer cannot lead it to an internal service. Redirects are refused.
 - **Repository content.** The commit is read from a bare repository. Nothing is checked out, so hooks, filters, submodules and symbolic links have no effect.
 - **Files.** Each one is parsed in a child process without credentials, with a deadline and a memory limit of 1 GiB on Linux. It still has network access.
 - **Page.** Search results show text from any repository, so the Content Security Policy lets the page load and run only its own files.
+- **Telemetry.** Metrics, traces and logs contain no query, document text, file name or URL, and they stay in the stack.
 - **Limits.** Uploads, downloads, files, text, chunks, waiting jobs and the time of a search are all bounded ([Limits and settings](docs/ingestion.md#limits-and-settings)).
 
 Every threat that was considered, with the answer to it, is listed in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#untrusted-input).
@@ -343,11 +418,13 @@ Every threat that was considered, with the answer to it, is listed in [docs/ARCH
 | P1 | Ingestion: repositories and documents, syntax-aware chunks, local embeddings, worker and queue | Done |
 | P2 | Search: keyword, vector and hybrid, two fusion methods, explanations, time per stage | Done |
 | P3 | Web app: search, explanation, rank map and sources | Done |
-
-Evaluation experiments, benchmarks and a Grafana stack are in progress and not part of this version; until they have run, nothing here says that one strategy ranks better than another ([docs/STATUS.md](docs/STATUS.md)).
+| P4 | Evaluation: golden query set, experiments, intervals, comparison page, benchmarks | Done |
+| P5 | Observability: metrics, traces, structured logs, Grafana dashboard | Done |
 
 ### Known limitations
 
+- **Measured on one corpus.** 53 queries over fourteen libraries about one topic. The order of the strategies can be different for your code ([Limits of these numbers](docs/benchmarks.md#limits-of-these-numbers)).
+- **Paraphrased questions are weak.** A question that shares no words with the code or its comments often misses the right chunk, whatever the strategy ([By kind of query](docs/benchmarks.md#by-kind-of-query)).
 - **Rank fusion prefers agreement.** With the defaults, a chunk that only one side found never ranks above one that both found. Weighted fusion does not have this bound ([Fusion](docs/search.md#fusion)).
 - **Not BM25.** Rare words count no more than common ones on the keyword side, and long chunks are not corrected for their length.
 - **English.** The text search configuration and the embedding model are English. Other languages are indexed, but not stemmed properly.
@@ -356,7 +433,8 @@ Evaluation experiments, benchmarks and a Grafana stack are in progress and not p
 - **Four programming languages.** Code in other languages is skipped, and so are files with syntax errors. Constants, variables and type aliases have no chunk of their own.
 - **Results can be out of date while a source is updated.** Until the update has succeeded, searches use the version indexed before. After a failed update that stays so until the next successful one.
 - **Public repositories only.** The default branch is read; there is no choice of branch and no sign-in to a Git host.
-- **Sources cannot be deleted.** Neither the page nor the API can remove one yet.
+- **Sources and experiments cannot be deleted.** Neither the page nor the API can remove one yet.
+- **One job at a time.** The worker runs an ingestion or an experiment, never both, so that measured times are not disturbed. A waiting source goes first: a running experiment steps aside for it, twice at most.
 
 ## Project structure
 
@@ -364,11 +442,11 @@ Evaluation experiments, benchmarks and a Grafana stack are in progress and not p
 rankwise/
 ├── backend/
 │   ├── src/rankwise/
-│   │   ├── api/           FastAPI application: health, sources and search
+│   │   ├── api/           FastAPI application: health, sources, search and experiments
 │   │   ├── search/        Query syntax, candidates, fusion, matched words
 │   │   ├── ingest/        Queue, worker, Git access, chunkers, parser process
 │   │   ├── embedding/     Pinned model files and the ONNX embedder
-│   │   ├── evaluation/    Retrieval metrics: recall, MRR and nDCG
+│   │   ├── evaluation/    Golden sets, experiments, metrics and intervals
 │   │   └── db/            Tables and sessions
 │   ├── migrations/        Alembic migrations
 │   └── tests/             Unit and integration tests
@@ -377,8 +455,9 @@ rankwise/
 │   ├── corpus/            Pinned files of fourteen open source projects, each under its own licence
 │   └── golden/            53 queries with hand-labelled answers over that corpus
 ├── deploy/                Compose file, Dockerfiles and the nginx configuration
+│   └── observability/     Collector, Prometheus, Tempo, and Grafana with its dashboards
 ├── scripts/               smoke.sh for a running stack
-├── docs/                  Architecture, search, ingestion, status, decision records, screenshots
+├── docs/                  Architecture, search, ingestion, benchmarks, observability, decision records, screenshots
 └── .github/workflows/     CI: backend, web, images and smoke test
 ```
 
@@ -388,8 +467,10 @@ rankwise/
 |---|---|
 | [docs/search.md](docs/search.md) | Search API: query syntax, both sides, fusion arithmetic, filters, response, timings, errors, settings |
 | [docs/ingestion.md](docs/ingestion.md) | Sources: what is accepted, stages, code and prose chunks, chunk keys, embedding, limits and settings |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Target design, deployment, the worker and its queue, untrusted input, data model |
-| [docs/STATUS.md](docs/STATUS.md) | What is done and what is in progress |
+| [docs/benchmarks.md](docs/benchmarks.md) | Quality and latency per variant, intervals, kinds of query, stages, index sizes, procedure, how to reproduce, your own experiments and query sets |
+| [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) | The dashboard, traces, every metric, logs, what is never recorded, settings, measured overhead |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Design, deployment, the worker and its queue, untrusted input, evaluation, data model |
+| [docs/STATUS.md](docs/STATUS.md) | Phases and open questions |
 | [docs/adr/](docs/adr/) | Decision records: [0001](docs/adr/0001-rank-based-fusion.md) rank-based fusion, [0002](docs/adr/0002-syntax-aware-code-chunks.md) syntax-aware code chunks, [0003](docs/adr/0003-local-embeddings.md) local embeddings |
 | [demo/corpus](demo/corpus/README.md) | Origin, commit and licence of every file in the demo corpus |
 | [demo/golden](demo/golden/README.md) | The golden query set: format, chunk keys and labelling rules |
