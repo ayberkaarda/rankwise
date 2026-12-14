@@ -1,0 +1,409 @@
+# Hand-labelled retrieval queries for demo/corpus. Format and labelling rules: README.md.
+name: resilience
+description: >-
+  Retry, backoff, jitter, rate limiting, circuit breaking and related queries over a pinned corpus of open source
+  Python, TypeScript, Go and Java code and Markdown docs. Labelled by reading the corpus, without search results.
+queries:
+
+  # identifier
+  - id: id-with-jitter
+    query: "withJitter"
+    category: identifier
+    relevant_chunk_keys:
+      - "failsafe/core/src/main/java/dev/failsafe/RetryPolicyBuilder.java#RetryPolicyBuilder.withJitter"
+      - "failsafe/core/src/main/java/dev/failsafe/RetryPolicyBuilder.java#RetryPolicyBuilder.withJitter~2"
+      - "go-retry/backoff.go#WithJitter"
+      - "go-retry/README.md#jitter#1"
+  - id: id-wait-random-exponential
+    query: "wait_random_exponential"
+    category: identifier
+    relevant_chunk_keys:
+      - "tenacity/tenacity/wait.py#wait_random_exponential"
+  - id: id-decorrelated-jitter
+    query: "decorrelatedJitterGenerator"
+    category: identifier
+    relevant_chunk_keys:
+      - "cockatiel/src/backoff/ExponentialBackoffGenerators.ts#decorrelatedJitterGenerator"
+  - id: id-new-fibonacci
+    query: "NewFibonacci"
+    category: identifier
+    relevant_chunk_keys:
+      - "go-retry/backoff_fibonacci.go#NewFibonacci"
+      - "go-retry/README.md#fibonacci#1"
+  - id: id-stop-before-delay
+    query: "stop_before_delay"
+    category: identifier
+    relevant_chunk_keys:
+      - "tenacity/tenacity/stop.py#stop_before_delay"
+  - id: id-as-retry-error
+    query: "AsRetryError"
+    category: identifier
+    relevant_chunk_keys:
+      - "backoff-go/error.go#AsRetryError"
+      - "backoff-go/README.md#handling-errors#1"
+  - id: id-failure-rate-threshold
+    query: "withFailureRateThreshold"
+    category: identifier
+    relevant_chunk_keys:
+      - "failsafe/core/src/main/java/dev/failsafe/CircuitBreakerBuilder.java#CircuitBreakerBuilder.withFailureRateThreshold"
+  - id: id-memorizing-emitter
+    query: "MemorizingEventEmitter"
+    category: identifier
+    relevant_chunk_keys:
+      - "cockatiel/src/common/Event.ts#MemorizingEventEmitter"
+  - id: id-redis-storage
+    query: "CircuitRedisStorage"
+    category: identifier
+    relevant_chunk_keys:
+      - "pybreaker/src/pybreaker/__init__.py#CircuitRedisStorage"
+  - id: id-set-burst-at
+    query: "SetBurstAt"
+    category: identifier
+    relevant_chunk_keys:
+      - "x-time-rate/rate/rate.go#Limiter.SetBurstAt"
+
+  # keyword
+  - id: kw-thundering-herd
+    query: "thundering herd"
+    category: keyword
+    relevant_chunk_keys:
+      - "go-retry/README.md#jitter#1"
+      - "go-retry/backoff.go#WithFullJitter"
+      - "tenacity/tenacity/wait.py#wait_random_exponential"
+      - "backoff-python/backoff/_decorator.py#on_exception"
+      - "backoff-python/backoff/_decorator.py#on_predicate"
+  - id: kw-setnx
+    query: "setnx"
+    category: keyword
+    relevant_chunk_keys:
+      - "pybreaker/src/pybreaker/__init__.py#CircuitRedisStorage._initialize_redis_state"
+  - id: kw-leaky-bucket
+    query: "leaky bucket"
+    category: keyword
+    relevant_chunk_keys:
+      - "aiolimiter/src/aiolimiter/leakybucket.py#AsyncLimiter"
+      - "aiolimiter/src/aiolimiter/leakybucket.py#AsyncLimiter._leak"
+      - "aiolimiter/README.md#introduction#1"
+  - id: kw-max-timer-delay
+    query: "setTimeout 2147483647"
+    category: keyword
+    relevant_chunk_keys:
+      - "node-rate-limiter/src/clock.ts#wait"
+  - id: kw-trio-sniffio
+    query: "trio sniffio"
+    category: keyword
+    relevant_chunk_keys:
+      - "tenacity/tenacity/asyncio/__init__.py#_portable_async_sleep"
+  - id: kw-nygard
+    query: "Michael Nygard Release It"
+    category: keyword
+    relevant_chunk_keys:
+      - "pybreaker/src/pybreaker/__init__.py#CircuitBreaker"
+  - id: kw-decorrelated-v2
+    query: "DecorrelatedJitterBackoffV2"
+    category: keyword
+    relevant_chunk_keys:
+      - "polly-docs/docs/strategies/retry.md#calculation-of-the-next-delay#1"
+      - "polly-docs/docs/strategies/retry.md#exponential#1"
+      - "cockatiel/src/backoff/ExponentialBackoffGenerators.ts#decorrelatedJitterGenerator"
+  - id: kw-unref-timer
+    query: "unref timer event loop"
+    category: keyword
+    relevant_chunk_keys:
+      - "cockatiel/src/RetryPolicy.ts#RetryPolicy.dangerouslyUnref"
+      - "cockatiel/src/TimeoutPolicy.ts#TimeoutPolicy.dangerouslyUnref"
+      - "cockatiel/readme.md#retrydangerouslyunref#1"
+      - "cockatiel/readme.md#timeoutdangerouslyunref#1"
+  - id: kw-hangfire-quartz
+    query: "Hangfire Quartz.Net"
+    category: keyword
+    relevant_chunk_keys:
+      - "polly-docs/docs/strategies/retry.md#using-retry-for-periodic-execution#1"
+  - id: kw-cause-cycle
+    query: "__cause__ chain cycle"
+    category: keyword
+    relevant_chunk_keys:
+      - "tenacity/tenacity/retry.py#retry_if_exception_cause_type"
+      - "tenacity/tenacity/retry.py#retry_if_exception_cause_type.__call__"
+
+  # paraphrase
+  - id: pa-overall-time-budget
+    query: "give up once we have been trying for too long overall"
+    category: paraphrase
+    relevant_chunk_keys:
+      - "tenacity/tenacity/stop.py#stop_after_delay"
+      - "tenacity/tenacity/stop.py#stop_before_delay"
+      - "backoff-go/retry.go#WithMaxElapsedTime"
+      - "backoff-go/README.md#bounding-total-time#1"
+      - "go-retry/README.md#total-time#1"
+      - "go-retry/README.md#withmaxduration#1"
+      - "failsafe/core/src/main/java/dev/failsafe/RetryPolicyBuilder.java#RetryPolicyBuilder.withMaxDuration"
+      - "backoff-python/backoff/_decorator.py#on_exception"
+      - "backoff-python/backoff/_decorator.py#on_predicate"
+  - id: pa-random-zero-to-delay
+    query: "pick a completely random pause between zero and the computed wait"
+    category: paraphrase
+    relevant_chunk_keys:
+      - "backoff-python/backoff/_jitter.py#full_jitter"
+      - "go-retry/backoff.go#WithFullJitter"
+      - "cockatiel/src/backoff/ExponentialBackoffGenerators.ts#fullJitterGenerator"
+      - "exponential-backoff/src/jitter/full/full.jitter.ts#fullJitter"
+      - "tenacity/tenacity/wait.py#wait_random_exponential"
+      - "tenacity/tenacity/wait.py#wait_random_exponential.__call__"
+      - "go-retry/README.md#jitter#1"
+  - id: pa-cap-single-pause
+    query: "put a ceiling on every pause that my existing retry schedule produces"
+    category: paraphrase
+    relevant_chunk_keys:
+      - "go-retry/backoff.go#WithCappedDuration"
+      - "go-retry/README.md#cappedduration#1"
+      - "polly-docs/docs/strategies/retry.md#limiting-the-maximum-delay#1"
+  - id: pa-final-failure
+    query: "wrap an error so the caller stops trying immediately"
+    category: paraphrase
+    relevant_chunk_keys:
+      - "backoff-go/error.go#Permanent"
+      - "backoff-go/error.go#permanent"
+      - "backoff-go/README.md#handling-errors#1"
+      - "backoff-go/README.md#usage#1"
+  - id: pa-too-many-in-flight
+    query: "refuse a call right away when too many are already running"
+    category: paraphrase
+    relevant_chunk_keys:
+      - "cockatiel/src/BulkheadPolicy.ts#BulkheadPolicy.execute"
+      - "failsafe/core/src/main/java/dev/failsafe/internal/BulkheadImpl.java#BulkheadImpl.tryAcquirePermit"
+      - "failsafe/core/src/main/java/dev/failsafe/Bulkhead.java#Bulkhead.tryAcquirePermit"
+      - "cockatiel/readme.md#bulkheadlimit-queue#1"
+      - "cockatiel/readme.md#bulkheadexecutefn-signal#1"
+      - "cockatiel/src/Policy.ts#bulkhead"
+      - "failsafe/core/src/main/java/dev/failsafe/Bulkhead.java#Bulkhead.of"
+      - "failsafe/core/src/main/java/dev/failsafe/Bulkhead.java#Bulkhead.builder"
+      - "polly-docs/docs/strategies/rate-limiter.md#concurrency-limiter-unhappy-path-sequence-diagram#1"
+  - id: pa-trial-call-after-outage
+    query: "where is it decided that the blocking period is over and a test call may go through"
+    category: paraphrase
+    relevant_chunk_keys:
+      - "pybreaker/src/pybreaker/__init__.py#CircuitOpenState.before_call"
+      - "gobreaker/v2/gobreaker.go#CircuitBreaker.currentState"
+      - "failsafe/core/src/main/java/dev/failsafe/internal/OpenState.java#OpenState.tryAcquirePermit"
+      - "cockatiel/src/CircuitBreakerPolicy.ts#CircuitBreakerPolicy.execute"
+      - "gobreaker/v2/gobreaker.go#CircuitBreaker.beforeRequest"
+  - id: pa-save-restore-breaker
+    query: "save the breaker to a plain object and rebuild it on the next run"
+    category: paraphrase
+    relevant_chunk_keys:
+      - "cockatiel/src/CircuitBreakerPolicy.ts#CircuitBreakerPolicy.toJSON"
+      - "cockatiel/src/CircuitBreakerPolicy.ts#CircuitBreakerPolicy.constructor"
+      - "cockatiel/readme.md#breakertojson#1"
+  - id: pa-breaker-across-servers
+    query: "let several servers agree on whether a dependency is down"
+    category: paraphrase
+    relevant_chunk_keys:
+      - "gobreaker/v2/distributed_gobreaker.go#DistributedCircuitBreaker"
+      - "gobreaker/v2/distributed_gobreaker.go#NewDistributedCircuitBreaker"
+      - "gobreaker/v2/distributed_gobreaker.go#SharedDataStore"
+      - "gobreaker/v2/distributed_gobreaker.go#SharedState"
+      - "pybreaker/src/pybreaker/__init__.py#CircuitRedisStorage"
+      - "gobreaker/v2/distributed_gobreaker.go#DistributedCircuitBreaker.Execute"
+      - "gobreaker/v2/distributed_gobreaker.go#DistributedCircuitBreaker.State"
+      - "pybreaker/src/pybreaker/__init__.py#CircuitBreaker.state"
+  - id: pa-estimate-wait
+    query: "find out how long until capacity is available without using any of it"
+    category: paraphrase
+    relevant_chunk_keys:
+      - "node-rate-limiter/src/RateLimiter.ts#RateLimiter.getWaitTime"
+      - "node-rate-limiter/src/TokenBucket.ts#TokenBucket.getWaitTime"
+      - "node-rate-limiter/README.md#reject-instead-of-waiting#1"
+  - id: pa-default-value
+    query: "return a substitute value when the operation keeps failing"
+    category: paraphrase
+    relevant_chunk_keys:
+      - "cockatiel/src/FallbackPolicy.ts#FallbackPolicy.execute"
+      - "cockatiel/src/Policy.ts#fallback"
+      - "cockatiel/readme.md#fallbackpolicy-valueorfactory#1"
+      - "cockatiel/readme.md#fallbackexecutefn-signal#1"
+      - "polly-docs/docs/strategies/fallback.md#about#1"
+      - "polly-docs/docs/strategies/fallback.md#fallback-after-retries#1"
+      - "polly-docs/docs/strategies/fallback.md#usage#1"
+      - "polly-docs/docs/strategies/fallback.md#unhappy-path-sequence-diagram#1"
+  - id: pa-second-request-if-slow
+    query: "if my first request is slow, start another and use the first one that succeeds"
+    category: paraphrase
+    relevant_chunk_keys:
+      - "polly-docs/docs/strategies/hedging.md#about#1"
+      - "polly-docs/docs/strategies/hedging.md#latency-mode#1"
+      - "polly-docs/docs/strategies/hedging.md#latency-unhappy-path-sequence-diagram#1"
+      - "polly-docs/docs/strategies/hedging.md#usage#1"
+  - id: pa-log-before-sleeping
+    query: "ready-made logger that reports the error and how long until the next try"
+    category: paraphrase
+    relevant_chunk_keys:
+      - "tenacity/tenacity/before_sleep.py#before_sleep_log"
+      - "backoff-python/backoff/_common.py#_log_backoff"
+  - id: pa-expire-oldest-slice
+    query: "forget the oldest time slice when counting recent failures"
+    category: paraphrase
+    relevant_chunk_keys:
+      - "failsafe/core/src/main/java/dev/failsafe/internal/TimedCircuitStats.java#TimedCircuitStats.getCurrentBucket"
+      - "gobreaker/v2/counter.go#rollingCounts.roll"
+      - "gobreaker/v2/counter.go#rollingCounts.subtract"
+      - "gobreaker/v2/counter.go#rollingCounts.grow"
+      - "cockatiel/src/breaker/SamplingBreaker.ts#SamplingBreaker.rotateWindow"
+      - "cockatiel/src/breaker/SamplingBreaker.ts#SamplingBreaker.push"
+
+  # mixed
+  - id: mx-exponential-backoff
+    query: "retry with exponential backoff"
+    category: mixed
+    relevant_chunk_keys:
+      - "tenacity/tenacity/wait.py#wait_exponential"
+      - "tenacity/tenacity/wait.py#wait_exponential_jitter"
+      - "tenacity/tenacity/wait.py#wait_random_exponential"
+      - "backoff-python/backoff/_wait_gen.py#expo"
+      - "go-retry/backoff_exponential.go#Exponential"
+      - "go-retry/backoff_exponential.go#NewExponential"
+      - "go-retry/README.md#exponential#1"
+      - "backoff-go/exponential.go#ExponentialBackOff"
+      - "backoff-go/retry.go#Retry"
+      - "backoff-go/README.md#usage#1"
+      - "cockatiel/src/backoff/ExponentialBackoff.ts#ExponentialBackoff"
+      - "cockatiel/readme.md#exponentialbackoff#1"
+      - "exponential-backoff/src/backoff.ts#backOff"
+      - "exponential-backoff/README.md#exponential-backoff#1"
+      - "failsafe/core/src/main/java/dev/failsafe/RetryPolicyBuilder.java#RetryPolicyBuilder.withBackoff"
+      - "failsafe/core/src/main/java/dev/failsafe/RetryPolicyBuilder.java#RetryPolicyBuilder.withBackoff~2"
+      - "failsafe/core/src/main/java/dev/failsafe/RetryPolicyBuilder.java#RetryPolicyBuilder.withBackoff~3"
+      - "failsafe/core/src/main/java/dev/failsafe/RetryPolicyBuilder.java#RetryPolicyBuilder.withBackoff~4"
+      - "polly-docs/docs/strategies/retry.md#exponential#1"
+      - "backoff-go/exponential.go#NewExponentialBackOff"
+      - "cockatiel/src/Policy.ts#retry"
+      - "cockatiel/readme.md#retrypolicy-options#1"
+      - "cockatiel/readme.md#cockatiel#1"
+      - "exponential-backoff/README.md#usage#1"
+      - "polly-docs/docs/strategies/retry.md#limiting-the-maximum-delay#1"
+  - id: mx-async-retrying-loop
+    query: "how AsyncRetrying awaits the coroutine and sleeps between attempts"
+    category: mixed
+    relevant_chunk_keys:
+      - "tenacity/tenacity/asyncio/__init__.py#AsyncRetrying.__call__"
+      - "tenacity/tenacity/asyncio/__init__.py#AsyncRetrying.__anext__"
+  - id: mx-redis-down
+    query: "which state does CircuitRedisStorage report when it cannot read redis"
+    category: mixed
+    relevant_chunk_keys:
+      - "pybreaker/src/pybreaker/__init__.py#CircuitRedisStorage.state"
+      - "pybreaker/src/pybreaker/__init__.py#CircuitRedisStorage.__init__"
+  - id: mx-limiter-wait-deadline
+    query: "Limiter Wait fails if the context deadline is too short"
+    category: mixed
+    relevant_chunk_keys:
+      - "x-time-rate/rate/rate.go#Limiter.WaitN"
+      - "x-time-rate/rate/rate.go#Limiter.wait"
+      - "x-time-rate/rate/rate.go#Limiter.Wait"
+  - id: mx-backoff-max-delay-error
+    query: "withBackoff error delay must be < the maxDelay"
+    category: mixed
+    relevant_chunk_keys:
+      - "failsafe/core/src/main/java/dev/failsafe/RetryPolicyBuilder.java#RetryPolicyBuilder.withBackoff~4"
+  - id: mx-timeout-strategy
+    query: "TimeoutStrategy aggressive or cooperative, what is the difference"
+    category: mixed
+    relevant_chunk_keys:
+      - "cockatiel/src/TimeoutPolicy.ts#TimeoutStrategy"
+      - "cockatiel/src/TimeoutPolicy.ts#TimeoutPolicy.execute"
+      - "cockatiel/src/Policy.ts#timeout"
+      - "cockatiel/readme.md#timeoutduration-strategy#1"
+      - "cockatiel/readme.md#timeoutontimeoutcallback#1"
+  - id: mx-cancel-reservation
+    query: "give tokens back when a Reservation is not used"
+    category: mixed
+    relevant_chunk_keys:
+      - "x-time-rate/rate/rate.go#Reservation.CancelAt"
+      - "x-time-rate/rate/rate.go#Reservation.Cancel"
+  - id: mx-success-threshold
+    query: "success threshold to close a half-open circuit"
+    category: mixed
+    relevant_chunk_keys:
+      - "failsafe/core/src/main/java/dev/failsafe/CircuitBreakerBuilder.java#CircuitBreakerBuilder.withSuccessThreshold"
+      - "failsafe/core/src/main/java/dev/failsafe/CircuitBreakerBuilder.java#CircuitBreakerBuilder.withSuccessThreshold~2"
+      - "failsafe/core/src/main/java/dev/failsafe/internal/HalfOpenState.java#HalfOpenState.checkThreshold"
+      - "pybreaker/src/pybreaker/__init__.py#CircuitHalfOpenState.on_success"
+      - "pybreaker/src/pybreaker/__init__.py#CircuitBreaker.success_threshold"
+      - "pybreaker/src/pybreaker/__init__.py#CircuitBreaker.success_threshold~2"
+      - "gobreaker/v2/gobreaker.go#CircuitBreaker.onSuccess"
+      - "cockatiel/src/CircuitBreakerPolicy.ts#IHalfOpenSamplingOptions"
+      - "cockatiel/src/CircuitBreakerPolicy.ts#CircuitBreakerPolicy.maybeCompleteHalfOpen"
+  - id: mx-max-retries-attempts
+    query: "does WithMaxRetries count retries or attempts"
+    category: mixed
+    relevant_chunk_keys:
+      - "go-retry/backoff.go#WithMaxRetries"
+      - "go-retry/README.md#maxretries#1"
+      - "failsafe/core/src/main/java/dev/failsafe/RetryPolicyBuilder.java#RetryPolicyBuilder.withMaxRetries"
+      - "failsafe/core/src/main/java/dev/failsafe/RetryPolicyBuilder.java#RetryPolicyBuilder.withMaxAttempts"
+  - id: mx-bulkhead-abort-queued
+    query: "BulkheadPolicy aborted signal while waiting in the queue"
+    category: mixed
+    relevant_chunk_keys:
+      - "cockatiel/src/BulkheadPolicy.ts#BulkheadPolicy.dequeue"
+      - "cockatiel/readme.md#bulkheadexecutefn-signal#1"
+
+  # docs
+  - id: do-breaker-per-host
+    query: "one circuit breaker per downstream service with HttpClient"
+    category: docs
+    relevant_chunk_keys:
+      - "polly-docs/docs/strategies/circuit-breaker.md#wrapping-each-endpoint-with-a-circuit-breaker#1"
+  - id: do-hedging-modes
+    query: "difference between hedging latency mode and parallel mode"
+    category: docs
+    relevant_chunk_keys:
+      - "polly-docs/docs/strategies/hedging.md#latency-mode#1"
+      - "polly-docs/docs/strategies/hedging.md#parallel-mode#1"
+  - id: do-timeout-token
+    query: "why does Polly need callbacks to respect the cancellation token when a timeout fires"
+    category: docs
+    relevant_chunk_keys:
+      - "polly-docs/docs/strategies/timeout.md#ignoring-cancellation-token#1"
+      - "polly-docs/docs/strategies/timeout.md#about#1"
+      - "polly-docs/docs/strategies/timeout.md#unhappy-path-sequence-diagram#1"
+  - id: do-context-vs-elapsed
+    query: "context deadline versus WithMaxElapsedTime"
+    category: docs
+    relevant_chunk_keys:
+      - "backoff-go/README.md#bounding-total-time#1"
+      - "backoff-go/retry.go#WithMaxElapsedTime"
+  - id: do-upgrade-backofffunc
+    query: "migrate custom middleware after BackoffFunc was removed in go-retry"
+    category: docs
+    relevant_chunk_keys:
+      - "go-retry/README.md#custom-backoffs-and-middleware-built-with-backofffunc#1"
+      - "go-retry/README.md#upgrading-from-v06#1"
+  - id: do-middleware-order
+    query: "does the order of jitter and cap middleware matter"
+    category: docs
+    relevant_chunk_keys:
+      - "go-retry/README.md#notes-and-caveats#1"
+  - id: do-http-429
+    query: "respond with HTTP 429 and a Retry-After header in a Node server"
+    category: docs
+    relevant_chunk_keys:
+      - "node-rate-limiter/README.md#reject-instead-of-waiting#1"
+  - id: do-exp-backoff-migration
+    query: "breaking changes between exponential-backoff major versions"
+    category: docs
+    relevant_chunk_keys:
+      - "exponential-backoff/doc/migration-guide.md#migrating-from-v1-to-v2#1"
+      - "exponential-backoff/doc/migration-guide.md#migrating-from-v2-to-v3#1"
+  - id: do-per-user-limit
+    query: "apply a rate limit to each user separately"
+    category: docs
+    relevant_chunk_keys:
+      - "polly-docs/docs/strategies/rate-limiter.md#partitioned-rate-limiter#1"
+  - id: do-reactive-proactive
+    query: "reactive and proactive resilience strategies explained"
+    category: docs
+    relevant_chunk_keys:
+      - "polly-docs/docs/strategies/index.md#resilience-strategies#1"
+      - "polly-docs/docs/strategies/index.md#reactive#1"
+      - "polly-docs/docs/strategies/index.md#proactive#1"
