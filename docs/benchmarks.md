@@ -238,7 +238,7 @@ Write a golden set in the [same format](../demo/golden/README.md#format) and loa
 bundled file:
 
 ```sh
-docker compose -f deploy/docker-compose.yml exec -T worker \
+docker compose -f deploy/docker-compose.yml run --rm -T seed \
   rankwise load-golden /dev/stdin --source resilience < demo/golden/resilience.yaml
 ```
 
