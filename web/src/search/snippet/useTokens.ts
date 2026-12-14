@@ -1,38 +1,9 @@
-import { useMemo, useSyncExternalStore } from 'react';
+import { useMemo } from 'react';
 
 import type { Token } from './segments';
+import { tokenize } from './tokenize';
 
-type Tokenize = (text: string, lang: string) => Token[];
-
-let tokenize: Tokenize | null = null;
-let loading: Promise<void> | null = null;
-const listeners = new Set<() => void>();
-
-/** Fetch the grammars. Code reads correctly without them, so a failure only leaves it unstyled. */
-export function loadTokenizer(): Promise<void> {
-  loading ??= import('./grammars').then(
-    (module) => {
-      tokenize = module.tokenize;
-      for (const listener of listeners) listener();
-    },
-    () => {
-      loading = null;
-    },
-  );
-  return loading;
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  void loadTokenizer();
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-const NO_TOKENS: readonly Token[] = [];
-
-/** Tokenising is synchronous. Beyond this, plain text at once is better than styled text later. */
+/** A token becomes an element, so beyond this plain text is better than a page that stalls. */
 const MAX_TOKENISED = 50_000;
 
 /**
@@ -40,9 +11,8 @@ const MAX_TOKENISED = 50_000;
  * because only the start of a docstring tells that the lines in view belong to one.
  */
 export function useTokens(text: string, end: number, lang: string | null): readonly Token[] {
-  const run = useSyncExternalStore(subscribe, () => tokenize);
   return useMemo(
-    () => (run && lang && end <= MAX_TOKENISED ? run(text.slice(0, end), lang) : NO_TOKENS),
-    [run, text, end, lang],
+    () => (lang && end <= MAX_TOKENISED ? tokenize(text.slice(0, end), lang) : []),
+    [text, end, lang],
   );
 }
