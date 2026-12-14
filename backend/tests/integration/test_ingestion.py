@@ -18,7 +18,7 @@ from rankwise.ingest.errors import InterruptedFileError
 from rankwise.ingest.isolation import ChunkedFile, IsolatedChunker
 from rankwise.ingest.pipeline import Pipeline
 from rankwise.ingest.queue import JobQueue, submit_document, submit_repository
-from rankwise.ingest.worker import work
+from rankwise.ingest.worker import ingestion_step, work
 from tests.support.git_repository import GitRepository
 from tests.support.hash_embedder import HashEmbedder
 from tests.support.pdf import make_pdf
@@ -268,7 +268,7 @@ async def test_replaced_document_is_not_overwritten_by_the_old_job(harness: Harn
 async def test_stopping_the_worker_gives_the_source_back(harness: Harness) -> None:
     source_id = await harness.submit(b"# Title\n\ntext\n")
     harness.embedder.resume.clear()
-    worker = asyncio.create_task(work(harness.queue, harness.pipeline(), 0.01))
+    worker = asyncio.create_task(work([ingestion_step(harness.queue, harness.pipeline())], 0.01))
     await asyncio.to_thread(harness.embedder.started.wait, 30)
 
     worker.cancel()
@@ -282,7 +282,7 @@ async def test_stopping_the_worker_gives_the_source_back(harness: Harness) -> No
 
 async def test_worker_drains_the_queue(harness: Harness) -> None:
     ids = [await harness.submit(b"# Title\n\ntext\n", f"{i}.md") for i in range(3)]
-    worker = asyncio.create_task(work(harness.queue, harness.pipeline(), 0.01))
+    worker = asyncio.create_task(work([ingestion_step(harness.queue, harness.pipeline())], 0.01))
 
     async with asyncio.timeout(60):
         while {(await harness.source(i)).status for i in ids} != {SourceStatus.READY}:  # noqa: ASYNC110 - the state is in the database

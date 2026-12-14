@@ -1,21 +1,18 @@
 """The job queue kept in the `source` table.
 
-A worker claims a source by writing a fresh token and a lease into its row. Every later write names
-the token, so a worker that lost its lease, or whose document was replaced, cannot overwrite newer
-work.
+The claim protocol is that of `rankwise.jobs`. A document that is replaced while it is processed
+loses its claim too, so the worker cannot store the chunks of the old content.
 """
 
 import hashlib
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import (
     ColumnElement,
     Row,
-    and_,
     case,
     delete,
     func,
@@ -37,21 +34,17 @@ from rankwise.db.models import (
     SourceKind,
     SourceStatus,
 )
+from rankwise.jobs import REQUEUED, JobTable
 
 _INSERT_BATCH = 500
 # Submissions take turns on this lock, so that each sees what the ones before it added.
 _ADMISSION_LOCK = 0x72616E6B77697365
 _UNFINISHED = (SourceStatus.QUEUED, SourceStatus.RUNNING)
 _FINISHED = (SourceStatus.READY, SourceStatus.FAILED)
-_REQUEUED: dict[str, Any] = {
-    "status": SourceStatus.QUEUED,
+_REQUEUED: dict[str, Any] = REQUEUED | {
     "stage": None,
     "processed": 0,
     "total": 0,
-    "error": None,
-    "attempts": 0,
-    "claim_token": None,
-    "lease_expires_at": None,
     "resubmitted": False,
 }
 
@@ -62,10 +55,6 @@ class QueueFullError(Exception):
 
 class UploadStorageFullError(Exception):
     """The uploaded files would take more space than allowed."""
-
-
-class ClaimLostError(Exception):
-    """Another worker or a newer submission took the source over."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +77,10 @@ class Claim:
     uri: str
     name: str
     fingerprint: str | None
+
+    @property
+    def job_id(self) -> uuid.UUID:
+        return self.source_id
 
 
 async def submit_repository(
@@ -250,74 +243,42 @@ class JobQueue:
         max_attempts: int,
     ) -> None:
         self._session_factory = session_factory
-        self._lease = timedelta(seconds=lease_seconds)
-        self._max_attempts = max_attempts
+        self._table = JobTable(Source, lease_seconds, max_attempts)
 
     async def claim(self) -> Claim | None:
         """Take the oldest waiting source, or one whose worker disappeared."""
-        abandoned = and_(
-            Source.status == SourceStatus.RUNNING,
-            or_(Source.lease_expires_at.is_(None), Source.lease_expires_at < func.now()),
-        )
+        token = uuid.uuid4()
         async with self._session_factory.begin() as session:
-            # A source that keeps killing its worker must not be retried for ever.
-            given_up = await session.scalars(
-                update(Source)
-                .where(abandoned, Source.attempts >= self._max_attempts)
-                .values(
-                    _end_of_run(
-                        SourceStatus.FAILED, error="Ingestion stopped unexpectedly too many times"
-                    )
-                )
-                .returning(Source.id)
+            given_up = await self._table.give_up(
+                session,
+                _end_of_run(
+                    SourceStatus.FAILED, error="Ingestion stopped unexpectedly too many times"
+                ),
             )
-            await _drop_failed_uploads(session, given_up.all())
-            following = (
-                select(Source.id)
-                .where(
-                    or_(
-                        Source.status == SourceStatus.QUEUED,
-                        and_(abandoned, Source.attempts < self._max_attempts),
-                    )
-                )
-                .order_by(Source.queued_at, Source.id)
-                .limit(1)
-                .with_for_update(skip_locked=True)
-                .cte("following")
+            await _drop_failed_uploads(session, given_up)
+            row = await self._table.claim(
+                session,
+                token,
+                (Source.id, Source.kind, Source.uri, Source.name, Source.fingerprint),
+                stage=IngestStage.FETCH,
+                processed=0,
+                total=0,
+                # This run sees everything submitted before it.
+                resubmitted=False,
             )
-            token = uuid.uuid4()
-            row = (
-                await session.execute(
-                    update(Source)
-                    .where(Source.id == following.c.id)
-                    .values(
-                        status=SourceStatus.RUNNING,
-                        stage=IngestStage.FETCH,
-                        processed=0,
-                        total=0,
-                        error=None,
-                        attempts=Source.attempts + 1,
-                        claim_token=token,
-                        # This run sees everything submitted before it.
-                        resubmitted=False,
-                        lease_expires_at=func.now() + self._lease,
-                    )
-                    .returning(Source.id, Source.kind, Source.uri, Source.name, Source.fingerprint)
-                )
-            ).one_or_none()
         if row is None:
             return None
         return Claim(row.id, token, row.kind, row.uri, row.name, row.fingerprint)
 
     async def extend_lease(self, claim: Claim) -> None:
         async with self._session_factory.begin() as session:
-            await self._update(session, claim, lease_expires_at=func.now() + self._lease)
+            await self._table.extend_lease(session, claim)
 
     async def report_progress(
         self, claim: Claim, stage: IngestStage, processed: int, total: int
     ) -> None:
         async with self._session_factory.begin() as session:
-            await self._update(session, claim, stage=stage, processed=processed, total=total)
+            await self._table.update(session, claim, stage=stage, processed=processed, total=total)
 
     async def read_document(self, claim: Claim) -> tuple[str, bytes]:
         """Return the hash and the content of the uploaded file."""
@@ -376,14 +337,15 @@ class JobQueue:
     async def fail(self, claim: Claim, message: str) -> None:
         """Give up on a source. What was stored by earlier runs stays."""
         async with self._session_factory.begin() as session:
-            await self._update(session, claim, **_end_of_run(SourceStatus.FAILED, error=message))
+            await self._table.update(
+                session, claim, **_end_of_run(SourceStatus.FAILED, error=message)
+            )
             await _drop_failed_uploads(session, [claim.source_id])
 
     async def release(self, claim: Claim) -> None:
         """Give an unfinished source back when the worker shuts down."""
-        attempts = case((Source.attempts > 0, Source.attempts - 1), else_=0)
         async with self._session_factory.begin() as session:
-            await self._update(session, claim, **(_REQUEUED | {"attempts": attempts}))
+            await self._table.release(session, claim, **_REQUEUED)
 
     async def _finish(
         self,
@@ -394,14 +356,4 @@ class JobQueue:
         **values: Any,
     ) -> None:
         end = _end_of_run(SourceStatus.READY, chunk_count=chunk_count, error=error)
-        await self._update(session, claim, **end, **values)
-
-    async def _update(self, session: AsyncSession, claim: Claim, **values: Any) -> None:
-        updated = await session.scalar(
-            update(Source)
-            .where(Source.id == claim.source_id, Source.claim_token == claim.token)
-            .values(**values)
-            .returning(Source.id)
-        )
-        if updated is None:
-            raise ClaimLostError(str(claim.source_id))
+        await self._table.update(session, claim, **end, **values)
