@@ -10,6 +10,7 @@ const SHAPES = {
   running: { size: 16, width: 2, path: 'M8 2.5a5.5 5.5 0 1 0 5.5 5.5' },
   waiting: { size: 16, width: 2, path: 'M13.5 8a5.5 5.5 0 1 1-11 0a5.5 5.5 0 0 1 11 0z' },
   failed: { size: 16, width: 2, path: 'M8 3v6M8 12.6v.1' },
+  remove: { size: 16, width: 2, path: 'M4 4l8 8M12 4l-8 8' },
   down: { size: 16, width: 2, path: 'M4 6l4 4 4-4' },
   sun: {
     size: 18,

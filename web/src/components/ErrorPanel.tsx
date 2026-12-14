@@ -5,7 +5,7 @@ import { Icon } from './Icon';
 interface ErrorPanelProps {
   title: string;
   message: string;
-  code: string;
+  code?: string;
   /** The ways on, the best one first. */
   children: ReactNode;
 }
@@ -18,7 +18,7 @@ export function ErrorPanel({ title, message, code, children }: ErrorPanelProps) 
         {title}
       </h2>
       <p>{message}</p>
-      <p className="meta mono">{code}</p>
+      {code && <p className="meta mono">{code}</p>}
       <div className="buttons">{children}</div>
     </div>
   );
