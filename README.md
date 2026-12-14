@@ -24,13 +24,13 @@ English | [Türkçe](README.tr.md)
 - **Code is cut at functions, not at line 50.** tree-sitter splits Python, TypeScript, Go and Java into functions, methods and types. Each chunk is a run of whole source lines with a readable key such as `go-retry/backoff.go#WithJitter` that survives a new ingestion ([Chunk keys](docs/ingestion.md#chunk-keys), [ADR-0002](docs/adr/0002-syntax-aware-code-chunks.md)).
 - **PostgreSQL is the index and the queue.** Full text, vectors and jobs live in one database. A worker claims a source with `FOR UPDATE SKIP LOCKED`, holds a lease and names its token in every write, so a worker that lost its claim cannot overwrite newer work, and new chunks replace the old ones in one transaction ([Ingestion](docs/ARCHITECTURE.md#ingestion)).
 - **Repositories are treated as hostile.** Git is pinned to public addresses that were checked, follows no redirects and never checks anything out. Every file is parsed in a separate process without credentials, with a time limit and, on Linux, a memory limit ([Untrusted input](docs/ARCHITECTURE.md#untrusted-input)).
-- **No API key, no network.** The model is pinned by revision and SHA-256, downloaded when the image is built and verified again when it is loaded. After that, only adding a repository needs the internet ([ADR-0003](docs/adr/0003-local-embeddings.md)).
+- **No outside service.** The model is pinned by revision and SHA-256, downloaded when the image is built and verified again when it is loaded. After that, only adding a repository needs the internet ([ADR-0003](docs/adr/0003-local-embeddings.md)).
 
 ## Demo
 
-<img src="docs/images/app/demo.webp" alt="Recording of Rankwise: the query stop retrying after a maximum number of attempts is typed and answered in hybrid mode, a result is followed in the rank map, the mode changes to keyword, vector and back to hybrid, weighted fusion moves the results to new places, the balance is dragged towards the vector side, a result that only vector search found is shown, and then the comparison page of an experiment with the differences to vector search and their intervals, the scores by kind of query and the wins and losses per query" width="900">
+<img src="docs/images/app/demo.webp" alt="Recording of Rankwise: the access token, hidden behind dots, is pasted into the sign-in page, then the query stop retrying after a maximum number of attempts is typed and answered in hybrid mode, a result is followed in the rank map, the mode changes to keyword, vector and back to hybrid, weighted fusion moves the results to new places, the balance is dragged towards the vector side, a result that only vector search found is shown, and then the comparison page of an experiment with the differences to vector search and their intervals, the scores by kind of query and the wins and losses per query" width="900">
 
-The recording shows the real app with the bundled demo corpus. The same question is ranked by rank fusion, by each side alone and by weighted fusion, and the results slide to their new places. `WithMaxTries` is found by the vector side only: rank fusion leaves it out of the first ten, weighted fusion brings it in. At the end, the comparison page shows how the strategies do over all 53 labelled queries.
+The recording shows the real app with the bundled demo corpus. After signing in, the same question is ranked by rank fusion, by each side alone and by weighted fusion, and the results slide to their new places. `WithMaxTries` is found by the vector side only: rank fusion leaves it out of the first ten, weighted fusion brings it in. At the end, the comparison page shows how the strategies do over all 53 labelled queries.
 
 ## Features
 
@@ -40,7 +40,7 @@ The recording shows the real app with the bundled demo corpus. The same question
 - **Rank map.** The first ten results with lines to their keyword and vector ranks. Pointing at a result follows its lines.
 - **Query syntax.** `"a phrase"` is required, `-word` is excluded, `OR` separates alternatives, and plain words are optional, so one missing word does not empty the results. Phrases and exclusions hold for the vector side too ([Query syntax](docs/search.md#query-syntax)).
 - **Repositories and documents.** Public Git repositories by URL, and Markdown, PDF and text files by upload, from the page or the API ([docs/ingestion.md](docs/ingestion.md)).
-- **Sign-in.** One access token for the installation, made at the first start. The page turns it into a session, scripts send it as a header ([Sign-in](docs/ARCHITECTURE.md#sign-in)).
+- **Sign-in.** One access token for the installation, made at the first start. The page exchanges it for a session that *Sign out* ends, scripts send it as a header ([Sign-in](docs/ARCHITECTURE.md#sign-in)).
 - **Background ingestion.** A separate worker fetches, parses, embeds and stores, and the sources page follows its progress. Submitting a commit that is already indexed does not process it again.
 - **Experiments.** Up to twelve variants of mode, fusion, weight, RRF constant and candidates run over a set of labelled queries. The page shows nDCG, recall, MRR and latency, the difference to the best single mode with its interval, the scores by kind of query, and the wins and losses query by query, each with a link to its search ([Evaluation](docs/ARCHITECTURE.md#evaluation)).
 - **Your own query sets.** A YAML file with queries and the keys of the right chunks is checked and loaded with `rankwise load-golden`, which accepts a source ID, address or unambiguous name and prints the selected source ([Your own queries](docs/benchmarks.md#your-own-queries)).
@@ -126,7 +126,7 @@ Taken from the running stack with the demo corpus, in a headless browser.
 
 ### Sign-in
 
-The first page asks for the access token of the installation and shows the command that prints it. After that, the browser stays signed in for twelve hours.
+The first page asks for the access token of the installation and shows the command that prints it. After that, the browser stays signed in for twelve hours, unless you press *Sign out* or the API restarts.
 
 ![Sign-in page in the dark theme: the command that prints the access token, a field for it with a Show button, the button Sign in and the note that you stay signed in for 12 hours; an amber and a violet line meet in front of the field](docs/images/app/14-sign-in.png)
 
@@ -182,7 +182,7 @@ What is indexed, with the number of chunks, the languages and the commit. A sour
 
 A repository while it is being indexed. The steps and the bar follow the worker.
 
-![Sources page while failsafe-lib/failsafe is indexed: fetch and parse are done, embed is running with 480 of 1,654 chunks, store is waiting, and the three ready sources are listed below](docs/images/app/09-ingestion.png)
+![Sources page while failsafe-lib/failsafe is indexed: fetch and parse are done, embed is running with 608 of 1,654 chunks, store is waiting, and the three ready sources are listed below](docs/images/app/09-ingestion.png)
 
 ### Experiments
 
@@ -242,7 +242,7 @@ The page and the API ask for an access token. The first start makes a random one
 docker compose -f deploy/docker-compose.yml run --rm -T roles access-token
 ```
 
-Open <http://localhost:5480> and sign in with it. The browser then stays signed in for twelve hours, or until the API restarts.
+Open <http://localhost:5480> and sign in with it. The browser then stays signed in for twelve hours, or until you sign out or the API restarts.
 
 | Service | Address | Access |
 |---|---|---|
@@ -466,6 +466,7 @@ Every threat that was considered, with the answer to it, is listed in [docs/ARCH
 | P3 | Web app: search, explanation, rank map and sources | Done |
 | P4 | Evaluation: golden query set, experiments, intervals, comparison page, benchmarks | Done |
 | P5 | Observability: metrics, traces, structured logs, Grafana dashboard | Done |
+| After P5 | Sign-in: one access token, sessions in the browser | Done |
 
 ### Known limitations
 
@@ -489,7 +490,7 @@ Every threat that was considered, with the answer to it, is listed in [docs/ARCH
 rankwise/
 ├── backend/
 │   ├── src/rankwise/
-│   │   ├── api/           FastAPI application: health, sources, search and experiments
+│   │   ├── api/           FastAPI application: sign-in, health, sources, search and experiments
 │   │   ├── search/        Query syntax, candidates, fusion, matched words
 │   │   ├── ingest/        Queue, worker, Git access, chunkers, parser process
 │   │   ├── embedding/     Pinned model files and the ONNX embedder
@@ -502,7 +503,7 @@ rankwise/
 │   ├── corpus/            Pinned files of fourteen open source projects, each under its own licence
 │   └── golden/            53 queries with hand-labelled answers over that corpus
 ├── deploy/                Compose file, Dockerfiles and the nginx configuration
-│   ├── database/          PostgreSQL image with the script that creates the roles
+│   ├── database/          PostgreSQL image with the scripts that create the roles and the access token
 │   ├── gateway/           The relay behind the ports on the host
 │   └── observability/     Collector, Prometheus, Tempo, and Grafana with its dashboards
 ├── scripts/               smoke.sh and check-isolation.sh for a running stack, and a check that images are pinned
@@ -518,7 +519,7 @@ rankwise/
 | [docs/ingestion.md](docs/ingestion.md) | Sources: what is accepted, stages, code and prose chunks, chunk keys, embedding, limits and settings |
 | [docs/benchmarks.md](docs/benchmarks.md) | Quality and latency per variant, intervals, kinds of query, stages, index sizes, procedure, how to reproduce, your own experiments and query sets |
 | [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) | The dashboard, traces, every metric, logs, what is never recorded, settings, measured overhead |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Design, deployment, the worker and its queue, untrusted input, evaluation, data model |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Design, deployment, sign-in, the worker and its queue, untrusted input, evaluation, data model |
 | [docs/STATUS.md](docs/STATUS.md) | Phases and open questions |
 | [docs/adr/](docs/adr/) | Decision records: [0001](docs/adr/0001-rank-based-fusion.md) rank-based fusion, [0002](docs/adr/0002-syntax-aware-code-chunks.md) syntax-aware code chunks, [0003](docs/adr/0003-local-embeddings.md) local embeddings |
 | [demo/corpus](demo/corpus/README.md) | Origin, commit and licence of every file in the demo corpus |

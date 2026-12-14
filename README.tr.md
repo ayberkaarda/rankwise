@@ -24,13 +24,13 @@
 - **Kod 50. satırdan değil, fonksiyon sınırından bölünür.** tree-sitter; Python, TypeScript, Go ve Java kodunu fonksiyonlara, metotlara ve tiplere ayırır. Her parça kaynaktaki tam satırlardan oluşur ve yeniden içe alındığında değişmeyen, `go-retry/backoff.go#WithJitter` gibi okunabilir bir anahtar taşır ([Chunk keys](docs/ingestion.md#chunk-keys), [ADR-0002](docs/adr/0002-syntax-aware-code-chunks.md)).
 - **İndeks de kuyruk da PostgreSQL.** Tam metin, vektörler ve işler tek bir veritabanında durur. Bir worker, kaynağı `FOR UPDATE SKIP LOCKED` ile üstlenir, süreli bir hak (lease) alır ve her yazmada kendi token'ını belirtir. Böylece hakkını kaybetmiş bir worker daha yeni bir işin üzerine yazamaz; yeni parçalar da eskilerinin yerini tek bir transaction içinde alır ([Ingestion](docs/ARCHITECTURE.md#ingestion)).
 - **Depolara güvenilmez.** Git yalnızca denetlenmiş genel adreslere bağlanır, yönlendirmeleri izlemez ve hiçbir dosyayı diske açmaz (checkout yapmaz). Her dosya, kimlik bilgisi taşımayan ayrı bir süreçte, süre sınırıyla ve Linux'ta bellek sınırıyla ayrıştırılır ([Untrusted input](docs/ARCHITECTURE.md#untrusted-input)).
-- **API anahtarı da ağ da gerekmez.** Model, sürümü ve SHA-256 değeriyle sabitlenmiştir; imaj derlenirken indirilir, yüklenirken yeniden doğrulanır. Sonrasında internet yalnızca depo eklerken gerekir ([ADR-0003](docs/adr/0003-local-embeddings.md)).
+- **Dış servis gerekmez.** Model, sürümü ve SHA-256 değeriyle sabitlenmiştir; imaj derlenirken indirilir, yüklenirken yeniden doğrulanır. Sonrasında internet yalnızca depo eklerken gerekir ([ADR-0003](docs/adr/0003-local-embeddings.md)).
 
 ## Demo
 
-<img src="docs/images/app/demo.webp" alt="Rankwise kaydı: stop retrying after a maximum number of attempts sorgusu yazılıyor ve hibrit modda yanıtlanıyor, bir sonuç sıra haritasında izleniyor, mod anahtar kelimeye, vektöre ve yeniden hibride geçiyor, ağırlıklı birleştirme sonuçların yerini değiştiriyor, denge vektör tarafına doğru sürükleniyor, yalnızca vektör aramasının bulduğu bir sonuç gösteriliyor; ardından bir deneyin karşılaştırma sayfası vektör aramasına göre farkları aralıklarıyla, sorgu türüne göre puanları ve sorgu sorgu kazanç ve kayıpları gösteriyor" width="900">
+<img src="docs/images/app/demo.webp" alt="Rankwise kaydı: oturum açma sayfasına noktalarla gizlenmiş erişim anahtarı yapıştırılıyor, ardından stop retrying after a maximum number of attempts sorgusu yazılıyor ve hibrit modda yanıtlanıyor, bir sonuç sıra haritasında izleniyor, mod anahtar kelimeye, vektöre ve yeniden hibride geçiyor, ağırlıklı birleştirme sonuçların yerini değiştiriyor, denge vektör tarafına doğru sürükleniyor, yalnızca vektör aramasının bulduğu bir sonuç gösteriliyor; ardından bir deneyin karşılaştırma sayfası vektör aramasına göre farkları aralıklarıyla, sorgu türüne göre puanları ve sorgu sorgu kazanç ve kayıpları gösteriyor" width="900">
 
-Kayıt, birlikte gelen demo derlemiyle çalışan gerçek uygulamayı gösterir. Aynı soru önce sıra birleştirmeyle, sonra tek tek iki tarafla, ardından ağırlıklı birleştirmeyle sıralanır ve sonuçlar yeni yerlerine kayar. `WithMaxTries` sonucunu yalnızca vektör tarafı bulur: sıra birleştirme onu ilk onun dışında bırakır, ağırlıklı birleştirme listeye sokar. Sondaki karşılaştırma sayfası, stratejilerin etiketli 53 sorgunun tamamında nasıl sonuç verdiğini gösterir.
+Kayıt, birlikte gelen demo derlemiyle çalışan gerçek uygulamayı gösterir. Oturum açıldıktan sonra aynı soru önce sıra birleştirmeyle, sonra tek tek iki tarafla, ardından ağırlıklı birleştirmeyle sıralanır ve sonuçlar yeni yerlerine kayar. `WithMaxTries` sonucunu yalnızca vektör tarafı bulur: sıra birleştirme onu ilk onun dışında bırakır, ağırlıklı birleştirme listeye sokar. Sondaki karşılaştırma sayfası, stratejilerin etiketli 53 sorgunun tamamında nasıl sonuç verdiğini gösterir.
 
 ## Özellikler
 
@@ -40,7 +40,7 @@ Kayıt, birlikte gelen demo derlemiyle çalışan gerçek uygulamayı gösterir.
 - **Sıra haritası.** İlk on sonuç, anahtar kelime ve vektör sıralarına giden çizgilerle. Bir sonucun üzerine gelince onun çizgileri öne çıkar.
 - **Sorgu sözdizimi.** `"bir ifade"` zorunludur, `-kelime` dışlanır, `OR` seçenekleri ayırır; düz kelimeler isteğe bağlıdır, yani eksik tek bir kelime sonuçları boşaltmaz. İfadeler ve dışlamalar vektör tarafı için de geçerlidir ([Query syntax](docs/search.md#query-syntax)).
 - **Depolar ve belgeler.** Herkese açık Git depoları URL ile, Markdown, PDF ve metin dosyaları yüklenerek eklenir; hem sayfadan hem API'den ([docs/ingestion.md](docs/ingestion.md)).
-- **Oturum açma.** Kurulumun tek bir erişim anahtarı vardır ve ilk başlatmada üretilir. Sayfa onu oturuma çevirir, betikler ise başlık olarak gönderir ([Sign-in](docs/ARCHITECTURE.md#sign-in)).
+- **Oturum açma.** Kurulumun tek bir erişim anahtarı vardır ve ilk başlatmada üretilir. Sayfa onun karşılığında bir oturum açar ve *Sign out* bu oturumu kapatır; betikler ise anahtarı başlık olarak gönderir ([Sign-in](docs/ARCHITECTURE.md#sign-in)).
 - **Arka planda içe alma.** Ayrı bir worker indirir, ayrıştırır, vektörleri hesaplar ve kaydeder; kaynaklar sayfası ilerlemeyi gösterir. Zaten indekslenmiş bir commit yeniden gönderilirse baştan işlenmez.
 - **Deneyler.** Mod, birleştirme, ağırlık, RRF sabiti ve aday sayısı için en fazla on iki varyant, etiketli bir sorgu kümesi üzerinde çalışır. Sayfa; nDCG, recall, MRR ve gecikmeyi, en iyi tekil moda göre farkı aralığıyla, sorgu türüne göre puanları ve her biri kendi aramasına bağlanan sorgu sorgu kazanç ve kayıpları gösterir ([Evaluation](docs/ARCHITECTURE.md#evaluation)).
 - **Kendi sorgu kümeniz.** Sorguları ve doğru parçaların anahtarlarını içeren bir YAML dosyası `rankwise load-golden` ile denetlenip yüklenir. Komut kaynak kimliğini, adresini veya benzersiz adını kabul eder ve seçilen kaynağı yazdırır ([Your own queries](docs/benchmarks.md#your-own-queries)).
@@ -126,7 +126,7 @@ Demo derlemiyle çalışan yığından, headless bir tarayıcıyla alınmıştı
 
 ### Oturum açma
 
-İlk sayfa kurulumun erişim anahtarını ister ve onu yazdıran komutu gösterir. Tarayıcıdaki oturum bundan sonra on iki saat açık kalır.
+İlk sayfa kurulumun erişim anahtarını ister ve onu yazdıran komutu gösterir. *Sign out* düğmesine basılmaz ve API yeniden başlamazsa tarayıcıdaki oturum on iki saat açık kalır.
 
 ![Koyu temada oturum açma sayfası: erişim anahtarını yazdıran komut, yanında Show düğmesiyle anahtar alanı, Sign in düğmesi ve oturumun 12 saat açık kalacağı notu; amber ve mor iki çizgi alanın önünde birleşiyor](docs/images/app/14-sign-in.png)
 
@@ -182,7 +182,7 @@ Solda anahtar kelime sırası, ortada son sıra, sağda vektör sırası. 11 ile
 
 İndekslenmekte olan bir depo. Adımlar ve çubuk worker'ı izler.
 
-![failsafe-lib/failsafe indekslenirken kaynaklar sayfası: fetch ve parse bitmiş, embed 1.654 parçanın 480'inde, store bekliyor; altında hazır olan üç kaynak listeleniyor](docs/images/app/09-ingestion.png)
+![failsafe-lib/failsafe indekslenirken kaynaklar sayfası: fetch ve parse bitmiş, embed 1.654 parçanın 608'inde, store bekliyor; altında hazır olan üç kaynak listeleniyor](docs/images/app/09-ingestion.png)
 
 ### Deneyler
 
@@ -242,7 +242,7 @@ Sayfa da API de bir erişim anahtarı ister. İlk başlatmada rastgele bir anaht
 docker compose -f deploy/docker-compose.yml run --rm -T roles access-token
 ```
 
-<http://localhost:5480> adresini açıp bu anahtarla oturum açın. Oturum on iki saat ya da API yeniden başlayana kadar açık kalır.
+<http://localhost:5480> adresini açıp bu anahtarla oturum açın. Oturum on iki saat açık kalır; siz kapatırsanız ya da API yeniden başlarsa daha erken biter.
 
 | Servis | Adres | Erişim |
 |---|---|---|
@@ -363,7 +363,7 @@ Veritabanı parolası ve erişim anahtarı her kurulumda farklıdır. `database-
 
 ## Gözlemlenebilirlik
 
-Yığında bir OpenTelemetry collector, Prometheus, Tempo ve hazır bir panoyla gelen Grafana bulunur. Grafana bu panoyu giriş istemeden açar; ziyaretçiler bakabilir ama hiçbir şeyi değiştiremez.
+Yığında bir OpenTelemetry collector, Prometheus, Tempo ve hazır bir dashboard'la gelen Grafana bulunur. Grafana bu dashboard'u giriş istemeden açar; ziyaretçiler bakabilir ama hiçbir şeyi değiştiremez.
 
 - **Metrikler.** Moda göre (`rankwise_search_duration_seconds`) ve aşamaya göre (`rankwise_search_stage_duration_seconds`) arama gecikmesi, istekler ve hatalar, içe alma kuyruğu (`rankwise_ingest_queue_jobs`), sonuca göre içe almalar ve deneyler, worker'ını kaybeden işler (`rankwise_job_expired_leases_total`).
 - **Trace'ler.** Her istek için bir trace ve aramanın her aşaması için bir span: `embed`, `keyword`, `vector`, `fuse` ve `explain`. İçe almaların ve deneylerin de trace'leri vardır. p95 panelindeki bir nokta ya da son aramalar tablosundaki bir süre, ait olduğu trace'i açar.
@@ -371,7 +371,7 @@ Yığında bir OpenTelemetry collector, Prometheus, Tempo ve hazır bir panoyla 
 
 Sorgular, belge metinleri, dosya adları ve URL'ler metriklere, trace'lere ya da loglara hiç girmez. Collector çalışmıyorsa geri kalan her şey eskisi gibi işler.
 
-<img src="docs/images/app/grafana.png" alt="Yük altındaki Rankwise Grafana panosu: en üstte anahtar kelime, vektör ve hibrit aramaların p50 ile p95 değerleri ve arama sayısı; zaman içinde moda göre p50 ve p95, izlenen aramalar için birer nokta; her mod için embed, keyword, vector, fuse ve explain aşamalarının ortalama süresi; son yavaş aramaların tablosu; saniyedeki istekler ve hatalar; içe alma kuyruğu, dakikada kaydedilen parçalar, sonuca göre içe almalar ve aşama başına ortalama süre; sonuca göre deneyler ve worker'ını kaybeden işler" width="900">
+<img src="docs/images/app/grafana.png" alt="Yük altındaki Rankwise Grafana dashboard'u: en üstte anahtar kelime, vektör ve hibrit aramaların p50 ile p95 değerleri ve arama sayısı; zaman içinde moda göre p50 ve p95, izlenen aramalar için birer nokta; her mod için embed, keyword, vector, fuse ve explain aşamalarının ortalama süresi; son yavaş aramaların tablosu; saniyedeki istekler ve hatalar; içe alma kuyruğu, dakikada kaydedilen parçalar, sonuca göre içe almalar ve aşama başına ortalama süre; sonuca göre deneyler ve worker'ını kaybeden işler" width="900">
 
 Bütün metrikler, trace yapısı, ayarlar ve ölçülen ek yük [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) dosyasında.
 
@@ -466,6 +466,7 @@ Ele alınan bütün tehditler ve alınan önlemler [docs/ARCHITECTURE.md](docs/A
 | P3 | Web uygulaması: arama, açıklama, sıra haritası ve kaynaklar | Tamamlandı |
 | P4 | Değerlendirme: etiketli sorgu kümesi, deneyler, aralıklar, karşılaştırma sayfası, benchmark'lar | Tamamlandı |
 | P5 | Gözlemlenebilirlik: metrikler, trace'ler, yapılandırılmış loglar, Grafana dashboard'u | Tamamlandı |
+| P5 sonrası | Oturum açma: tek bir erişim anahtarı, tarayıcıda oturumlar | Tamamlandı |
 
 ### Bilinen sınırlamalar
 
@@ -489,7 +490,7 @@ Ele alınan bütün tehditler ve alınan önlemler [docs/ARCHITECTURE.md](docs/A
 rankwise/
 ├── backend/
 │   ├── src/rankwise/
-│   │   ├── api/           FastAPI uygulaması: sağlık kontrolü, kaynaklar, arama ve deneyler
+│   │   ├── api/           FastAPI uygulaması: oturum açma, sağlık kontrolü, kaynaklar, arama ve deneyler
 │   │   ├── search/        Sorgu sözdizimi, adaylar, birleştirme, eşleşen kelimeler
 │   │   ├── ingest/        Kuyruk, worker, Git erişimi, parçalayıcılar, ayrıştırma süreci
 │   │   ├── embedding/     Sabitlenmiş model dosyaları ve ONNX ile embedding
@@ -502,7 +503,7 @@ rankwise/
 │   ├── corpus/            On dört açık kaynak projeden sabitlenmiş dosyalar, her biri kendi lisansıyla
 │   └── golden/            Bu derlem için yanıtları elle etiketlenmiş 53 sorgu
 ├── deploy/                Compose dosyası, Dockerfile'lar ve nginx yapılandırması
-│   ├── database/          Rolleri oluşturan betikle birlikte PostgreSQL imajı
+│   ├── database/          Rolleri ve erişim anahtarını oluşturan betiklerle PostgreSQL imajı
 │   ├── gateway/           Makinedeki portların arkasındaki aktarıcı
 │   └── observability/     Collector, Prometheus, Tempo ve dashboard'larıyla Grafana
 ├── scripts/               Çalışan bir yığın için smoke.sh ve check-isolation.sh, imajların sabitlendiğini denetleyen bir betik
@@ -520,7 +521,7 @@ Belgeler İngilizcedir.
 | [docs/ingestion.md](docs/ingestion.md) | Kaynaklar: neyin kabul edildiği, aşamalar, kod ve metin parçaları, parça anahtarları, embedding, sınırlar ve ayarlar |
 | [docs/benchmarks.md](docs/benchmarks.md) | Varyant başına kalite ve gecikme, aralıklar, sorgu türleri, aşamalar, indeks boyutları, yöntem, yeniden üretme, kendi deneyleriniz ve sorgu kümeleriniz |
 | [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) | Dashboard, trace'ler, bütün metrikler, loglar, hiçbir zaman kaydedilmeyenler, ayarlar, ölçülen ek yük |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Tasarım, dağıtım, worker ve kuyruğu, güvenilmeyen girdi, değerlendirme, veri modeli |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Tasarım, dağıtım, oturum açma, worker ve kuyruğu, güvenilmeyen girdi, değerlendirme, veri modeli |
 | [docs/STATUS.md](docs/STATUS.md) | Fazlar ve açık sorular |
 | [docs/adr/](docs/adr/) | Karar kayıtları: [0001](docs/adr/0001-rank-based-fusion.md) sıraya dayalı birleştirme, [0002](docs/adr/0002-syntax-aware-code-chunks.md) sözdizimine göre kod parçaları, [0003](docs/adr/0003-local-embeddings.md) yerel embedding |
 | [demo/corpus](demo/corpus/README.md) | Demo derlemindeki her dosyanın kaynağı, commit'i ve lisansı |
