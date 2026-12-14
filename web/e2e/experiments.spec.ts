@@ -116,6 +116,7 @@ for (const theme of ['dark', 'light'] as const) {
       if (LIVE) return;
       for (const id of [IDS.running, IDS.failed, 'nope']) {
         await page.goto(`/experiments/${id}`);
+        await expect(page.getByRole('navigation')).toBeVisible();
         await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
         await expectSound(page);
       }

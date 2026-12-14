@@ -1,17 +1,42 @@
 import type { Page } from '@playwright/test';
 
-import { MockApi } from '../src/test/mockApi';
+import { MockApi, TOKEN } from '../src/test/mockApi';
 
 /** With a base URL the tests run against a real stack, and nothing is mocked. */
 export const LIVE = process.env.RANKWISE_WEB_URL !== undefined;
 
+/**
+ * Get a page ready for a test about the pages behind the sign-in: with a mocked API that has a session, or
+ * with a real session on a running stack.
+ */
 export async function mockApi(page: Page): Promise<MockApi> {
   const api = new MockApi();
-  if (LIVE) return api;
+  if (LIVE) {
+    await openSession(page);
+    return api;
+  }
   await page.route('**/api/**', async (route) => {
     const request = route.request();
     const reply = api.handle(request.method(), new URL(request.url()), request.postData());
-    await route.fulfill({ status: reply.status, json: reply.body });
+    const { status, headers } = reply;
+    await route.fulfill(
+      status === 204 ? { status } : { status, json: reply.body, ...(headers && { headers }) },
+    );
   });
   return api;
+}
+
+/** The token of the tested stack. The mock has one of its own. */
+export function accessToken(): string {
+  if (!LIVE) return TOKEN;
+  const token = process.env.RANKWISE_ACCESS_TOKEN;
+  if (!token) throw new Error('Set RANKWISE_ACCESS_TOKEN to the token of the running stack.');
+  return token;
+}
+
+async function openSession(page: Page): Promise<void> {
+  const response = await page.request.post('/api/session', { data: { token: accessToken() } });
+  if (response.status() !== 204) {
+    throw new Error(`The stack refused RANKWISE_ACCESS_TOKEN with HTTP ${response.status()}.`);
+  }
 }
