@@ -1,5 +1,7 @@
+import type { NewExperiment } from '../api/client';
 import type { SearchResponse, SearchResult, Source, SourceProgress } from '../api/schemas';
 import { CORPUS, unmark } from './corpus';
+import { queued, sampleExperiments, summarise } from './experiments';
 
 /**
  * Answers API calls from memory, with the fusion formulas of the real backend, so the numbers on a page
@@ -132,6 +134,7 @@ const KINDS = { function: 412, method: 388, class: 96, section: 141, paragraph: 
 
 export class MockApi {
   sources: Source[];
+  experiments = sampleExperiments();
   private readonly progress = new Map<string, Partial<SourceProgress>>();
 
   constructor(now = new Date()) {
@@ -205,15 +208,30 @@ export class MockApi {
         ...this.progress.get(source.id),
       });
     }
+    if (path === '/experiments' && method === 'GET') {
+      return ok({ items: this.experiments.map(summarise) });
+    }
+    if (path === '/experiments' && method === 'POST') {
+      const id = `exp-new-${this.experiments.length}`;
+      const experiment = queued(id, JSON.parse(body ?? '') as NewExperiment);
+      this.experiments = [experiment, ...this.experiments];
+      return { status: 202, body: { id, status: 'queued' } };
+    }
+    const wanted = /^\/experiments\/([^/]+)$/.exec(path)?.[1];
+    const experiment = this.experiments.find((candidate) => candidate.id === wanted);
+    if (experiment) return ok(experiment);
     if (path === '/eval-sets') {
       return ok({
-        items: [
-          { id: 'set-1', name: 'courier', description: '', query_count: EVAL_QUERIES.length },
-        ],
+        items: [{ id: 'set-1', name: 'courier golden set', description: '', query_count: 48 }],
       });
     }
     if (path === '/eval-sets/set-1') {
-      return ok({ id: 'set-1', name: 'courier', description: '', queries: EVAL_QUERIES });
+      return ok({
+        id: 'set-1',
+        name: 'courier golden set',
+        description: '',
+        queries: EVAL_QUERIES,
+      });
     }
     return { status: 404, body: { error: { code: 'not_found', message: 'Not Found' } } };
   }
