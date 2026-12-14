@@ -1,15 +1,15 @@
 # Status
 
-- **Current phase:** P1, ingestion (branch `feat/ingestion`)
+- **Current phase:** P4, evaluation harness (branch `feat/evaluation`)
 - **Open PR:** none yet
 - **Last CI result:** not run yet
-- **Next step:** open the P1 pull request, then finish P2, search
+- **Next step:** open the P4 pull request, then P5, observability
 
 | Phase | Content                               | State       |
 | ----- | ------------------------------------- | ----------- |
-| P0    | Skeleton                              | in review   |
+| P0    | Skeleton                              | done        |
 | P1    | Ingestion                             | in review   |
-| P2    | Keyword, vector and hybrid search     | not started |
-| P3    | Explain UI                            | not started |
-| P4    | Evaluation harness                    | not started |
+| P2    | Keyword, vector and hybrid search     | done        |
+| P3    | Explain UI                            | in review   |
+| P4    | Evaluation harness                    | in progress |
 | P5    | Observability and polish              | not started |

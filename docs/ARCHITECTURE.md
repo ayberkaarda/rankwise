@@ -78,8 +78,8 @@ flowchart LR
   W -->|"/api"| A["api<br/>FastAPI, embedding model in the image"]
   M["migrate<br/>alembic upgrade head, then exits"] --> D[("db<br/>PostgreSQL 16 + pgvector")]
   A --> D
-  S["seed<br/>queues the demo corpus, then exits"] --> D
-  K["worker<br/>ingests queued sources"] --> D
+  S["seed<br/>queues the demo corpus and experiment,<br/>then exits"] --> D
+  K["worker<br/>ingests sources, runs experiments"] --> D
   K -->|"https"| G["public Git hosts"]
 ```
 
@@ -91,8 +91,10 @@ embedding model passed a real inference at startup. Otherwise it answers 503. Th
 deliberately keeps the health body instead of the `{"error": ...}` format of every other failure,
 because the body names the part that failed.
 
-`seed` queues the bundled demo corpus after the migration, and `worker` starts after `seed`. Queueing
-it again on the next start is harmless: an unchanged source is not ingested twice.
+`seed` queues the bundled demo corpus after the migration, stores its golden set and queues one
+experiment over the default variants. `worker` starts after `seed`. Seeding again on the next start is
+harmless: an unchanged source is not ingested twice, an unchanged golden set is not stored twice, and
+the experiment is queued once per version of the golden set.
 
 ## Ingestion
 
@@ -106,7 +108,7 @@ and versions that shape the chunks, and the model with the one stored next to th
 there if they are equal. Otherwise it replaces all chunks of the source in one transaction, so a search
 sees the old or the new set. A failed update keeps the old chunks.
 
-**Queue.** The `source` row is the job. A worker claims it with `FOR UPDATE SKIP LOCKED` and writes a
+**Queue.** The `source` row is the job. Experiments use the same protocol (`rankwise/jobs.py`). A worker claims it with `FOR UPDATE SKIP LOCKED` and writes a
 token and a lease, which it keeps extending. If the worker dies, the lease runs out and another worker
 starts over. After three attempts the source fails instead. Every write names the token, so a worker
 that lost its claim cannot overwrite newer work. A source that is submitted again while it runs gets
@@ -151,6 +153,44 @@ limit of its container allows for.
 | A worker that takes the machine down | Compose limits its memory, its processes and its `/tmp` |
 | Leaking internals | Only prepared messages reach the user. Causes go to the log |
 
+## Evaluation
+
+`rankwise load-golden <file> --source <name>` stores a golden set, which belongs to one source. A stored
+set never changes. Loading another version of the file adds a new set and retires the old one, so that
+finished experiments keep the labels they were measured with. `POST /api/experiments` queues a run of one
+set over up to twelve variants, and the worker executes it after all waiting ingestions.
+
+**Before the run.** The source must be completely ingested, with the settings and the model that the
+worker uses now. Every relevant chunk key must exist in it. Otherwise the experiment fails and names the
+keys, because a key that does not exist would look like bad retrieval.
+
+**Quality.** One pass sends each query through each variant, restricted to the source of the set, by
+calling the search service directly. Recall@5, Recall@10, MRR@10 and nDCG@10 come from the first ten
+results. The same index, code and variants always give the same numbers. An index over many more chunks is
+approximate, and building it again can change a few results.
+
+**Latency.** The quality pass also warms the caches. Five more passes measure the total time of the search
+service, without HTTP. All searches run one after another, and the variants take turns in a rotating
+order, so a disturbance of the machine hits all of them. The percentiles cover all measurements of a
+variant. They depend on the machine and on what else it does.
+
+**Comparison.** Each variant is compared with the best single mode, keyword or vector, by the mean
+difference in nDCG@10 over the same queries. A paired bootstrap with a fixed seed gives the 95% interval.
+Only an interval without zero supports saying that one is better. The intervals are per comparison and
+not adjusted for comparing several variants.
+
+**Interruptions.** Results are stored in one transaction at the end, together with the status. A worker
+that dies leaves nothing behind, and the next one starts over. If the source gets other content in the
+meantime, the experiment fails. If it was merely submitted again, it was missing from the search for a
+moment, so the run starts over. The content is recognised by its fingerprint, and a new submission by its
+time. Both are checked after every pass and, with the source locked, when the results are stored.
+
+**Provenance.** Each result keeps the fingerprint of the source, the chunking settings, the model revision,
+the versions of the database and the code, a digest of the code, and the processor. The detail response
+has it as `provenance`.
+
+Run one worker only while experiments matter. Another one would compete with the searches.
+
 ## Embedding model
 
 `rankwise/embedding/artifacts.py` pins the model by repository revision and by the SHA-256 of each
@@ -164,9 +204,11 @@ run time. The usage reporting built into ONNX Runtime is switched off.
 erDiagram
   source ||--o{ chunk : "is split into"
   source ||--o| source_document : "was uploaded as"
+  source ||--o{ eval_set : "is labelled by"
   eval_set ||--o{ eval_query : contains
   eval_set ||--o{ experiment : "is measured by"
   experiment ||--o{ experiment_result : "aggregates per variant"
+  experiment ||--o{ experiment_comparison : "compares with the best single mode"
   experiment ||--o{ experiment_query_result : "details per variant and query"
   eval_query ||--o{ experiment_query_result : "is scored in"
 ```
@@ -177,11 +219,16 @@ erDiagram
 - `chunk` is unique by source, chunk strategy and chunk key. `tsv` is a generated column in which the
   context header (weight A) outranks the text (weight B), with a GIN index. `embedding` has an HNSW
   index for cosine distance.
+- `eval_set` is one version of a golden set. At most one version per name is current.
+- `eval_query.key` is the id from the golden file, which the API shows.
+- `experiment` carries the claim of the worker like `source`, the fingerprint that the run is pinned to,
+  and the provenance of its results.
 - `experiment.config` holds the list of variants; results refer to a variant by its label.
 - `experiment_result` has one row per variant, metric and cutoff `k`. `k` is null for the latency
   percentiles.
-- `experiment_query_result` has the metrics and latency of every single query, from which the
-  aggregates can be recomputed.
+- `experiment_comparison` has the difference in nDCG@10 to the best single mode, with its interval.
+- `experiment_query_result` has the metrics and all measured latencies of every single query, from which
+  the aggregates can be recomputed.
 - `experiment_query_result` refers to its experiment and its query together with their evaluation set,
   so a result can only point at a query of the set that the experiment ran.
 - An evaluation set or query that an experiment has used cannot be deleted, so stored measurements

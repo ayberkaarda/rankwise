@@ -3,7 +3,7 @@
 A retrieval lab: keyword, vector and hybrid search over documents and source code, showing why each
 result ranked where it did and measuring which strategy works best.
 
-> Work in progress. The skeleton is in place: API, database schema, web page and CI. See
+> Work in progress. Ingestion, search and the evaluation harness work through the API. See
 > [docs/STATUS.md](docs/STATUS.md) for the current phase and
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the target design.
 
@@ -25,7 +25,8 @@ after that the stack needs no API key and no network access. The one exception i
 | PostgreSQL | `127.0.0.1:55480`                  |
 
 The stack also ingests a bundled demo corpus: fourteen small open source libraries about retries, rate
-limits and circuit breakers. That takes about a minute on a desktop CPU. To add a source of your own:
+limits and circuit breakers. Then it measures keyword, vector and hybrid search on 53 labelled queries over
+that corpus. Each takes about a minute on a desktop CPU. To add a source of your own:
 
 ```sh
 curl localhost:8480/api/sources -H 'content-type: application/json' \
@@ -34,8 +35,26 @@ curl localhost:8480/api/sources -F file=@notes.md      # .md, .pdf or .txt
 curl localhost:8480/api/sources                        # state and chunk counts of all sources
 ```
 
-`bash scripts/smoke.sh` checks the running stack and waits for the demo corpus.
+`bash scripts/smoke.sh` checks the running stack, waits for the demo corpus and its experiment, and prints
+the measurements.
 `docker compose -f deploy/docker-compose.yml down -v` removes it together with its data.
+
+### Experiments
+
+A golden set is a YAML file with queries and the chunks that answer them, described in
+[demo/golden/README.md](demo/golden/README.md). It belongs to the source whose chunks it names:
+
+```sh
+(cd backend && uv run rankwise load-golden ../my-set.yaml --source my-source)
+curl localhost:8480/api/eval-sets
+curl localhost:8480/api/experiments -H 'content-type: application/json' -d '{
+  "name": "Fusion", "eval_set_id": "<id>", "variants": [
+    {"label": "Vector", "mode": "vector"},
+    {"label": "RRF", "mode": "hybrid", "fusion": "rrf", "rrf_k": 60, "candidates": 50, "ef_search": 100}]}'
+curl localhost:8480/api/experiments/<id>
+```
+
+[ARCHITECTURE.md](docs/ARCHITECTURE.md#evaluation) explains how the numbers come about.
 
 ## Develop
 
@@ -50,8 +69,8 @@ uv run python -m rankwise.embedding.artifacts   # fetches the pinned model into 
 uv run alembic upgrade head
 uv run uvicorn --factory rankwise.api.app:create_app --port 8480 --loop asyncio:SelectorEventLoop
 
-uv run rankwise seed-demo   # queues the demo corpus
-uv run rankwise worker      # in a second terminal: ingests what is queued, needs Git
+uv run rankwise seed-demo   # queues the demo corpus, its golden set and the default experiment
+uv run rankwise worker      # in a second terminal: ingests and measures what is queued, needs Git
 ```
 
 The `--loop` option is needed on Windows only, where psycopg cannot use the default event loop.
@@ -89,6 +108,7 @@ is missing. `uv run pytest tests/unit` needs neither the database nor the model.
 | `RANKWISE_MAX_UPLOAD_BYTES`       | Largest document, 20 MiB by default                   |
 | `RANKWISE_MAX_UNFINISHED_JOBS`    | Sources that may wait or run at a time, 100           |
 | `RANKWISE_MAX_STORED_UPLOAD_BYTES`| Space for all stored documents, 1 GiB by default      |
+| `RANKWISE_MAX_UNFINISHED_EXPERIMENTS` | Experiments that may wait or run at a time, 20    |
 
 The limits on repositories and the worker settings are in
 [`config.py`](backend/src/rankwise/config.py).
