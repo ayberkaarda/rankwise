@@ -351,16 +351,16 @@ Bütün metrikler, trace yapısı, ayarlar ve ölçülen ek yük [docs/OBSERVABI
 
 ## Benchmark'lar
 
-Etiketli 53 sorgu ve demo derleminin 1.425 parçası üzerinde altı varyant. Ölçümler 14 Aralık 2026'da, başka hiçbir şeyin çalışmadığı tek bir masaüstü makinede yapıldı (AMD Ryzen 5 7600, Windows üzerinde Docker Desktop, pgvector'lü PostgreSQL 16). Varyantlar ilk çalıştırmadan önce sabitlendi.
+Etiketli 53 sorgu ve demo derleminin 1.425 parçası üzerinde altı varyant. Ölçümler 14 Aralık 2026'da, arka planda tarayıcı açıkken tek bir masaüstü makinede yapıldı (AMD Ryzen 5 7600, Windows üzerinde Docker Desktop, pgvector'lü PostgreSQL 16). Varyantlar ilk çalıştırmadan önce sabitlendi.
 
 | Varyant | nDCG@10 | Recall@10 | MRR@10 | Vektöre göre fark, %95 aralığı | p50 / p95 (ms) |
 |---|---:|---:|---:|---:|---:|
-| Anahtar kelime | 0,493 | 0,533 | 0,552 | -0,112 (-0,226 ile +0,004) | 12,8 / 18,9 |
-| Vektör | 0,606 | 0,701 | 0,659 | | 20,6 / 31,0 |
-| Hibrit RRF (varsayılan) | 0,606 | 0,701 | 0,661 | +0,000 (-0,070 ile +0,072) | 24,8 / 35,3 |
-| Hibrit ağırlıklı, %30 vektör | 0,584 | 0,648 | 0,639 | -0,022 (-0,114 ile +0,076) | 25,3 / 35,8 |
-| Hibrit ağırlıklı, %50 vektör | 0,642 | 0,718 | 0,689 | +0,036 (-0,027 ile +0,104) | 24,7 / 34,0 |
-| Hibrit ağırlıklı, %70 vektör | **0,673** | **0,737** | **0,730** | **+0,067 (+0,025 ile +0,116)** | 22,8 / 32,5 |
+| Anahtar kelime | 0,493 | 0,533 | 0,552 | -0,112 (-0,226 ile +0,004) | 13,3 / 21,9 |
+| Vektör | 0,606 | 0,701 | 0,659 | | 21,7 / 37,2 |
+| Hibrit RRF (varsayılan) | 0,606 | 0,701 | 0,661 | +0,000 (-0,070 ile +0,072) | 28,1 / 46,0 |
+| Hibrit ağırlıklı, %30 vektör | 0,584 | 0,648 | 0,639 | -0,022 (-0,114 ile +0,076) | 28,7 / 44,4 |
+| Hibrit ağırlıklı, %50 vektör | 0,642 | 0,718 | 0,689 | +0,036 (-0,027 ile +0,104) | 28,3 / 43,5 |
+| Hibrit ağırlıklı, %70 vektör | **0,673** | **0,737** | **0,730** | **+0,067 (+0,025 ile +0,116)** | 26,2 / 41,9 |
 
 **Varsayılan kazanmıyor.** Sıra birleştirme, vektör aramasıyla berabere kalıyor. Daha iyi olduğu gösterilen tek varyant %70 vektörlü ağırlıklı birleştirme, çünkü yalnızca onun aralığı bütünüyle sıfırın üstünde.
 
@@ -370,7 +370,7 @@ Etiketli 53 sorgu ve demo derleminin 1.425 parçası üzerinde altı varyant. Ö
 
 Yine de varsayılan, sıra birleştirme olarak kalıyor: her derlem için ayarlanması gereken bir ağırlığı yok, %70 ise bu derlemde denenen üç ağırlığın en iyisiydi. Etiketli sorgularınız varsa kendi ölçümünüzü yapın. Bu, 53 sorguluk tek bir derlem; her aralık da tek bir karşılaştırma için geçerli, beş karşılaştırma yapıldığı için düzeltilmedi.
 
-Kalite her çalıştırmada birebir aynı çıktı. Süreler üç çalıştırmanın sonuncusundan; medyanlar çalıştırmalar arasında varyant başına en fazla 0,8 ms oynuyor. `scripts/smoke.sh` bu tabloyu sizin makineniz için yazar, deneydeki *Run again* ölçümü yineler.
+Kalite her çalıştırmada birebir aynı çıktı. Süreler üç çalıştırmanın sonuncusundan; medyanlar çalıştırmalar arasında varyant başına en fazla 3,5 ms oynuyor. `scripts/smoke.sh` bu tabloyu sizin makineniz için yazar, deneydeki *Run again* ölçümü yineler.
 
 Sorgu türüne göre puanlar, her aşamanın süresi, indeks boyutları, yöntem ve bu rakamların sınırları [docs/benchmarks.md](docs/benchmarks.md) dosyasında.
 

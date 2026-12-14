@@ -351,16 +351,16 @@ Every metric, the trace layout, the settings and the measured overhead are in [d
 
 ## Benchmarks
 
-Six variants over 53 labelled queries and the 1,425 chunks of the demo corpus, measured on 14 December 2026 on one desktop machine (AMD Ryzen 5 7600, Docker Desktop on Windows, PostgreSQL 16 with pgvector, nothing else running). The variants were fixed before the first run.
+Six variants over 53 labelled queries and the 1,425 chunks of the demo corpus, measured on 14 December 2026 on one desktop machine (AMD Ryzen 5 7600, Docker Desktop on Windows, PostgreSQL 16 with pgvector, a browser open in the background). The variants were fixed before the first run.
 
 | Variant | nDCG@10 | Recall@10 | MRR@10 | Difference to vector, 95 % interval | p50 / p95 (ms) |
 |---|---:|---:|---:|---:|---:|
-| Keyword | 0.493 | 0.533 | 0.552 | -0.112 (-0.226 to +0.004) | 12.8 / 18.9 |
-| Vector | 0.606 | 0.701 | 0.659 | | 20.6 / 31.0 |
-| Hybrid RRF (default) | 0.606 | 0.701 | 0.661 | +0.000 (-0.070 to +0.072) | 24.8 / 35.3 |
-| Hybrid weighted, 30 % vector | 0.584 | 0.648 | 0.639 | -0.022 (-0.114 to +0.076) | 25.3 / 35.8 |
-| Hybrid weighted, 50 % vector | 0.642 | 0.718 | 0.689 | +0.036 (-0.027 to +0.104) | 24.7 / 34.0 |
-| Hybrid weighted, 70 % vector | **0.673** | **0.737** | **0.730** | **+0.067 (+0.025 to +0.116)** | 22.8 / 32.5 |
+| Keyword | 0.493 | 0.533 | 0.552 | -0.112 (-0.226 to +0.004) | 13.3 / 21.9 |
+| Vector | 0.606 | 0.701 | 0.659 | | 21.7 / 37.2 |
+| Hybrid RRF (default) | 0.606 | 0.701 | 0.661 | +0.000 (-0.070 to +0.072) | 28.1 / 46.0 |
+| Hybrid weighted, 30 % vector | 0.584 | 0.648 | 0.639 | -0.022 (-0.114 to +0.076) | 28.7 / 44.4 |
+| Hybrid weighted, 50 % vector | 0.642 | 0.718 | 0.689 | +0.036 (-0.027 to +0.104) | 28.3 / 43.5 |
+| Hybrid weighted, 70 % vector | **0.673** | **0.737** | **0.730** | **+0.067 (+0.025 to +0.116)** | 26.2 / 41.9 |
 
 **The default does not win.** Rank fusion ties with vector search. Only weighted fusion with 70 % vector is shown to be better, because only its interval stays above zero.
 
@@ -370,7 +370,7 @@ Six variants over 53 labelled queries and the 1,425 chunks of the demo corpus, m
 
 Rank fusion stays the default all the same: it has no weight to tune for each corpus, and 70 % was the best of three weights on this one. If you have labelled queries, measure your own. This is one corpus with 53 queries, and each interval stands for one comparison, without a correction for making five.
 
-Quality was identical in every run. The times are from the last of three runs, whose medians differ by at most 0.8 ms per variant. `scripts/smoke.sh` prints this table for your machine, and *Run again* on the experiment repeats it.
+Quality was identical in every run. The times are from the last of three runs, whose medians differ by at most 3.5 ms per variant. `scripts/smoke.sh` prints this table for your machine, and *Run again* on the experiment repeats it.
 
 Scores by kind of query, the time of each stage, index sizes, the procedure and the limits of these numbers are in [docs/benchmarks.md](docs/benchmarks.md).
 
