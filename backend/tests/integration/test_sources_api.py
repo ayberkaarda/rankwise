@@ -72,6 +72,7 @@ async def test_repository_submission(client: AsyncClient) -> None:
                 "commit_sha": None,
                 "ingested_at": None,
                 "status": "queued",
+                "error": None,
                 "chunk_count": 0,
                 "languages": {},
             }
@@ -212,9 +213,9 @@ def test_seed_demo_queues_the_corpus_once(
     main(["seed-demo"])
     main(["seed-demo"])
 
-    first, second = capsys.readouterr().out.splitlines()
-    assert first == second
-    assert first.startswith("resilience: queued as source ")
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:3] == lines[3:]
+    assert lines[0].startswith("resilience: queued as source ")
 
 
 async def test_demo_corpus_is_ingested(client: AsyncClient, settings: Settings) -> None:
@@ -346,3 +347,51 @@ def test_a_full_queue_does_not_keep_the_demo_out(
     main(["seed-demo"])
 
     assert capsys.readouterr().out.startswith("resilience: queued")
+
+
+async def test_a_source_stays_searchable_while_it_is_updated_and_after_a_failed_update(
+    client: AsyncClient, settings: Settings
+) -> None:
+    async def found() -> list[str]:
+        body = (await client.get("/api/search", params={"q": "old new", "mode": "keyword"})).json()
+        return [result["text"] for result in body["results"]]
+
+    source_id = (await _upload(client, "notes.md", b"old\n")).json()["id"]
+    assert await found() == []
+    await _work_once(settings)
+    assert await found() == ["old"]
+
+    await _upload(client, "notes.md", b"new " * 100)
+    assert await found() == ["old"]
+    await _work_once(settings.model_copy(update={"max_source_bytes": 100}))
+
+    assert await found() == ["old"]
+    listed = (await client.get("/api/sources")).json()["items"]
+    assert listed == [(await client.get(f"/api/sources/{source_id}")).json()]
+    assert (listed[0]["status"], listed[0]["chunk_count"]) == ("failed", 1)
+    assert listed[0]["error"] == "The file produces too many chunks"
+
+    await _upload(client, "notes.md", b"new\n")
+    assert (await client.get(f"/api/sources/{source_id}")).json()["error"] is None
+    await _work_once(settings)
+    assert await found() == ["new"]
+
+
+def test_seeding_again_leaves_no_gap(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Compose seeds on every start."""
+    monkeypatch.setenv("RANKWISE_DATABASE_URL", settings.database_url)
+    main(["seed-demo"])
+
+    async def ingest() -> None:
+        corpus = Path(__file__).parents[3] / "demo" / "corpus"
+        await _work_once(settings.model_copy(update={"demo_corpus_dir": corpus}))
+
+    async def count() -> int:
+        async with _connect(settings) as client:
+            body = (await client.get("/api/search", params={"q": "jitter"})).json()
+        return len(body["results"])
+
+    asyncio.run(ingest(), loop_factory=asyncio.SelectorEventLoop)
+    assert asyncio.run(count(), loop_factory=asyncio.SelectorEventLoop) == 10
+    main(["seed-demo"])
+    assert asyncio.run(count(), loop_factory=asyncio.SelectorEventLoop) == 10

@@ -206,6 +206,10 @@ Compose starts PostgreSQL, the API, a worker and the web app, and queues the dem
 | API | <http://localhost:8480/api/health> |
 | API reference | <http://localhost:8480/api/docs> (loads its scripts from a CDN) |
 | PostgreSQL | `127.0.0.1:55480` |
+| Grafana | <http://localhost:3480> |
+| Prometheus | <http://localhost:9480> |
+| Tempo | <http://localhost:3482/ready> (trace API, no pages) |
+| OpenTelemetry collector | <http://localhost:4480> (accepts OTLP over HTTP) |
 
 Search from the command line:
 
@@ -273,6 +277,20 @@ npm run dev
 
 The `--loop` option is needed on Windows only, where psycopg cannot use the default event loop. The settings are listed in [docs/search.md](docs/search.md#settings) and [docs/ingestion.md](docs/ingestion.md#limits-and-settings).
 
+## Observability
+
+The stack includes an OpenTelemetry collector, Prometheus, Tempo and Grafana with a provisioned dashboard. Grafana opens it without a login, and visitors can look but not change anything.
+
+- **Metrics.** Search latency by mode (`rankwise_search_duration_seconds`) and by stage (`rankwise_search_stage_duration_seconds`), requests and errors, the ingestion queue (`rankwise_ingest_queue_jobs`), ingestion and experiment runs by outcome, and jobs that lost their worker (`rankwise_job_expired_leases_total`).
+- **Traces.** One trace per request, with a span for each stage of the search: `embed`, `keyword`, `vector`, `fuse` and `explain`. Ingestions and experiments have traces too. A dot on the p95 panel or a duration in the table of recent searches opens its trace.
+- **Logs.** The API and the worker write one JSON object per line, with the `trace_id`.
+
+Queries, document text, file names and URLs never get into metrics, traces or logs. If the collector is down, everything else works as before.
+
+<img src="docs/images/app/grafana.png" alt="Rankwise Grafana dashboard under load: p50 and p95 of keyword, vector and hybrid searches and the number of searches at the top; p50 and p95 by mode over time with a dot per traced search; the mean time of the stages embed, keyword, vector, fuse and explain for each mode; a table of recent slow searches; requests and errors per second; ingestion queue, chunks stored per minute, runs by outcome and mean time per ingestion stage; experiment runs by outcome and jobs that lost their worker" width="900">
+
+Every metric, the trace layout, the settings and the measured overhead are in [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md).
+
 ## Running tests
 
 ```sh
@@ -336,7 +354,7 @@ Evaluation experiments, benchmarks and a Grafana stack are in progress and not p
 - **Names are single words.** `withJitter` is one word to the keyword side, so `jitter` does not find it there, and a file path is one word as well, so a folder name does not select the files in it ([Query syntax](docs/search.md#query-syntax)).
 - **Long chunks have partial vectors.** The model reads 512 tokens. In the demo corpus, 39 of 1,425 chunks are longer, and their vector covers the beginning only.
 - **Four programming languages.** Code in other languages is skipped, and so are files with syntax errors. Constants, variables and type aliases have no chunk of their own.
-- **A source is missing while it is updated.** Submitting a source again takes it out of the results until the update has succeeded. After a failed update it stays out until the next successful one.
+- **Results can be out of date while a source is updated.** Until the update has succeeded, searches use the version indexed before. After a failed update that stays so until the next successful one.
 - **Public repositories only.** The default branch is read; there is no choice of branch and no sign-in to a Git host.
 - **Sources cannot be deleted.** Neither the page nor the API can remove one yet.
 

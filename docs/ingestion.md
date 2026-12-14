@@ -44,11 +44,12 @@ A source is `queued`, `running`, `ready` or `failed`. While it runs, `GET /api/s
 | `embed` | Compute a vector for every chunk | chunks |
 | `store` | Replace the chunks of the source in one transaction | chunks |
 
-Only `ready` sources are searched. A source that is submitted again is therefore missing from the results until its run has
-finished, and then appears with all of its new chunks at once. `chunks_by_kind` counts what is stored now.
+The status is about the latest run, not about what can be searched. A source that is submitted again is searched as it was
+before until its run has finished, and then appears with all of its new chunks at once. If the run fails, the earlier chunks
+stay. `chunk_count` and `chunks_by_kind` count what is stored now.
 
 A source can be `ready` and still have an `error`: it is searchable, but some files could not be processed in time. Submitting it
-again processes them again. The sources page does not show this message yet.
+again processes them again. The list and the details of sources contain `error`, and the sources page shows it.
 
 ## Submitting a source again
 

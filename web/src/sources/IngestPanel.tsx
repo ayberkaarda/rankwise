@@ -32,7 +32,7 @@ export function IngestPanel({ source, progress }: IngestPanelProps) {
   const { processed = 0, total = 0, chunks_by_kind: kinds = {} } = progress ?? {};
 
   return (
-    <section className="ingest" aria-label={`Indexing ${source.name}`}>
+    <section className="job" aria-label={`Indexing ${source.name}`}>
       <div className="head">
         <div>
           <h2 className="title-16">{source.name}</h2>

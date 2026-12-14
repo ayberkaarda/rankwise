@@ -7,6 +7,7 @@ import { BrandMark, Icon } from './Icon';
 /** The pages of the app. A new page needs a line here and a route in App.tsx. */
 const PAGES = [
   { href: '/', label: 'Search' },
+  { href: '/experiments', label: 'Experiments' },
   { href: '/sources', label: 'Sources' },
 ];
 

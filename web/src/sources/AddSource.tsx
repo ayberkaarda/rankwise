@@ -1,7 +1,7 @@
 import { type DragEvent, type SyntheticEvent, useRef, useState } from 'react';
 
 import { addRepository, submitProblem, uploadDocument } from '../api/client';
-import { Icon } from '../components/Icon';
+import { Problem } from '../components/Problem';
 
 const EXTENSIONS = ['.md', '.pdf', '.txt'];
 
@@ -158,15 +158,5 @@ function DocumentDrop({ onAdded }: { onAdded: (name: string) => void }) {
         <Problem id="file-problem" message={problem} />
       </div>
     </div>
-  );
-}
-
-function Problem({ id, message }: { id: string; message: string | null }) {
-  if (!message) return null;
-  return (
-    <p className="problem" id={id} role="alert">
-      <Icon name="failed" />
-      {message}
-    </p>
   );
 }

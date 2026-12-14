@@ -15,6 +15,7 @@ import threading
 import traceback
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping, MutableMapping
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from http import HTTPStatus
@@ -97,6 +98,15 @@ _ingest_stage_duration = _meter.create_histogram(
 _ingest_chunks = _meter.create_counter(
     "rankwise.ingest.chunks", unit="{chunk}", description="Chunks written to the index"
 )
+_experiment_duration = _meter.create_histogram(
+    "rankwise.experiment.duration",
+    unit="s",
+    description="Time of one run of an experiment",
+    explicit_bucket_boundaries_advisory=_INGEST_BUCKETS,
+)
+_expired_leases = _meter.create_counter(
+    "rankwise.job.expired_leases", unit="{lease}", description="Jobs whose worker disappeared"
+)
 _queue_jobs = _meter.create_gauge(
     "rankwise.ingest.queue.jobs", unit="{job}", description="Sources waiting or being ingested"
 )
@@ -111,8 +121,12 @@ def _span(
     attributes: Mapping[str, str],
     kind: SpanKind = SpanKind.INTERNAL,
     parent: Context | None = None,
+    expected: tuple[type[Exception], ...] = (),
 ) -> Iterator[Span]:
-    """A span that records the type of an exception, but never its message."""
+    """A span that records the type of an exception, but never its message.
+
+    An exception that is `expected` ends the span like any other way out.
+    """
     with _tracer.start_as_current_span(
         name,
         parent,
@@ -123,10 +137,25 @@ def _span(
     ) as span:
         try:
             yield span
+        except expected:
+            raise
         except BaseException as error:
             span.set_attribute("error.type", type(error).__name__)
             span.set_status(StatusCode.ERROR)
             raise
+
+
+_unobserved: ContextVar[bool] = ContextVar("searches_unobserved", default=False)
+
+
+@contextmanager
+def searches_unobserved() -> Iterator[None]:
+    """Run searches without spans and measurements."""
+    token = _unobserved.set(True)
+    try:
+        yield
+    finally:
+        _unobserved.reset(token)
 
 
 @contextmanager
@@ -134,6 +163,9 @@ def observe_search(
     mode: str, fusion: str | None, outcomes: Mapping[type[BaseException], str]
 ) -> Iterator[None]:
     """Cover one search. `outcomes` names the exceptions that are more than an `error`."""
+    if _unobserved.get():
+        yield
+        return
     # The SDK keeps an enum member and its value apart, so labels are always plain text.
     attributes = {"search.mode": str(mode), "search.fusion": str(fusion or "none")}
     outcome = "ok"
@@ -154,6 +186,9 @@ def observe_search(
 
 @contextmanager
 def observe_search_stage(stage: str, mode: str, fusion: str | None) -> Iterator[None]:
+    if _unobserved.get():
+        yield
+        return
     attributes = {"search.stage": stage, "search.mode": str(mode)}
     with _span(stage, attributes | {"search.fusion": str(fusion or "none")}):
         start = perf_counter()
@@ -162,14 +197,16 @@ def observe_search_stage(stage: str, mode: str, fusion: str | None) -> Iterator[
 
 
 @dataclass(slots=True)
-class IngestRun:
+class JobRun:
+    """How a job ended. Whoever runs it fills it in."""
+
     outcome: str = "error"
 
 
 @contextmanager
-def observe_ingestion(source_id: object, source_kind: str) -> Iterator[IngestRun]:
-    """Cover one run of a source. The caller sets how it ended."""
-    run = IngestRun()
+def observe_ingestion(source_id: object, source_kind: str) -> Iterator[JobRun]:
+    """Cover one run of a source."""
+    run = JobRun()
     attributes = {"source.kind": str(source_kind)}
     with _span("ingest", attributes | {"source.id": str(source_id)}, SpanKind.CONSUMER) as span:
         try:
@@ -188,6 +225,35 @@ def observe_ingest_stage(stage: str) -> Iterator[None]:
         start = perf_counter()
         yield
         _ingest_stage_duration.record(perf_counter() - start, attributes)
+
+
+@contextmanager
+def observe_experiment(experiment_id: object) -> Iterator[JobRun]:
+    """Cover one run of an experiment."""
+    run = JobRun()
+    start = perf_counter()
+    with _span("experiment", {"experiment.id": str(experiment_id)}, SpanKind.CONSUMER) as span:
+        try:
+            yield run
+        finally:
+            span.set_attribute("outcome", run.outcome)
+            if run.outcome in ("failed", "timeout"):
+                span.set_status(StatusCode.ERROR)
+            _experiment_duration.record(perf_counter() - start, {"outcome": run.outcome})
+
+
+def observe_experiment_pass(
+    kind: str, interruption: type[Exception]
+) -> AbstractContextManager[Span]:
+    """Cover all searches of one pass, which have no spans of their own."""
+    return _span(f"{kind} pass", {"experiment.pass": kind}, expected=(interruption,))
+
+
+def count_expired_leases(job_type: str, *, retried: bool, given_up: int) -> None:
+    """Count the jobs whose worker disappeared, by what happened to them."""
+    for action, count in (("retried", int(retried)), ("given_up", given_up)):
+        if count:
+            _expired_leases.add(count, {"job.type": job_type, "job.action": action})
 
 
 def count_chunks(by_kind: Mapping[str, int]) -> None:

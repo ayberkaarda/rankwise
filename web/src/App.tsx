@@ -5,6 +5,17 @@ import { PageBoundary } from './components/PageBoundary';
 import { Shell } from './components/Shell';
 import { SearchPage } from './search/SearchPage';
 
+const ExperimentsPage = lazy(() =>
+  import('./experiments/ExperimentsPage').then((module) => ({ default: module.ExperimentsPage })),
+);
+const NewExperimentPage = lazy(() =>
+  import('./experiments/NewExperimentPage').then((module) => ({
+    default: module.NewExperimentPage,
+  })),
+);
+const ExperimentPage = lazy(() =>
+  import('./experiments/ExperimentPage').then((module) => ({ default: module.ExperimentPage })),
+);
 const SourcesPage = lazy(() =>
   import('./sources/SourcesPage').then((module) => ({ default: module.SourcesPage })),
 );
@@ -16,6 +27,11 @@ export function App() {
         <Suspense fallback={null}>
           <Switch>
             <Route path="/" component={SearchPage} />
+            <Route path="/experiments" component={ExperimentsPage} />
+            <Route path="/experiments/new" component={NewExperimentPage} />
+            <Route path="/experiments/:id">
+              {({ id }) => <ExperimentPage key={id} id={decodeURIComponent(id)} />}
+            </Route>
             <Route path="/sources" component={SourcesPage} />
             <Route component={NotFound} />
           </Switch>

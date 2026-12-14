@@ -223,15 +223,15 @@ async def test_weighted_fusion_follows_alpha(engine: AsyncEngine, client: AsyncC
 
 
 @pytest.mark.parametrize("mode", list(SearchMode))
-@pytest.mark.parametrize("status", [s for s in SourceStatus if s is not SourceStatus.READY])
-async def test_only_ready_sources_are_searched(
+@pytest.mark.parametrize("status", list(SourceStatus))
+async def test_stored_chunks_are_searched_whatever_the_latest_ingestion_does(
     engine: AsyncEngine, client: AsyncClient, mode: SearchMode, status: SourceStatus
 ) -> None:
-    await add_source(engine, [RETRY], name="ready")
-    hidden = await add_source(engine, [RETRY], name="hidden", status=status)
+    source = await add_source(engine, [RETRY], status=status)
 
-    assert len((await _get(client, "retry", mode=mode))["results"]) == 1
-    assert (await _get(client, "retry", mode=mode, source=hidden.id))["results"] == []
+    for parameters in ({}, {"source": source.id}):
+        body = await _get(client, "retry", mode=mode, **parameters)
+        assert _keys(body) == [RETRY.key]
 
 
 @pytest.mark.parametrize("mode", list(SearchMode))

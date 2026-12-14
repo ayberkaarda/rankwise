@@ -1,0 +1,178 @@
+/* What the pages that list and follow work share: tables, states and progress. */
+.table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--t-14);
+  line-height: 20px;
+  table-layout: fixed;
+}
+
+.table :is(th, td) {
+  padding: 14px var(--s-4) 14px 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: var(--w-regular);
+  text-align: left;
+  vertical-align: top;
+}
+
+.table thead th {
+  padding-block: 8px;
+  border-bottom-color: var(--line-strong);
+  color: var(--ink-2);
+  font-size: var(--t-13);
+  line-height: 18px;
+  vertical-align: bottom;
+}
+
+.table :is(th, td):last-child {
+  padding-right: 0;
+}
+
+.table tbody th > span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.table .name {
+  font-size: var(--t-16);
+  line-height: 24px;
+  font-weight: var(--w-strong);
+}
+
+.table.loading td span {
+  display: block;
+  height: 16px;
+  border-radius: var(--r-mark);
+  background: var(--surface);
+}
+
+.status {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: var(--t-14);
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.status svg {
+  flex: none;
+}
+
+.status:is(.ready, .done) svg {
+  color: var(--ok);
+}
+
+.status.running svg {
+  color: var(--running);
+}
+
+.status.queued svg {
+  color: var(--waiting);
+}
+
+.status.failed svg {
+  color: var(--failed);
+}
+
+/* work in progress */
+.job {
+  display: grid;
+  gap: var(--s-4);
+  margin-bottom: var(--s-5);
+  padding: var(--s-5);
+  border-radius: var(--r-control);
+  background: var(--surface);
+}
+
+.job .head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--s-4);
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.job .mono {
+  overflow-wrap: anywhere;
+}
+
+.progress {
+  height: 8px;
+  margin-bottom: var(--s-2);
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--raised);
+}
+
+.progress i {
+  display: block;
+  height: 8px;
+  border-radius: 4px 0 0 4px;
+  background: var(--running);
+  transition: width var(--d-progress) linear;
+}
+
+.problem {
+  display: flex;
+  gap: 6px;
+  color: var(--failed);
+  font-size: var(--t-14);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.problem svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+@media (max-width: 720px) {
+  .job {
+    padding: var(--s-4);
+  }
+
+  /* Each row becomes a block of label and value. */
+  .stack,
+  .stack :is(tbody, tr, td),
+  .stack tbody th {
+    display: block;
+    width: auto;
+  }
+
+  .stack thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .stack tr {
+    padding-block: var(--s-4);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .stack :is(td, tbody th) {
+    padding: 2px 0;
+    border: 0;
+  }
+
+  .stack td[data-label] {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: var(--s-3);
+  }
+
+  .stack td[data-label]::before {
+    content: attr(data-label);
+    color: var(--ink-2);
+    font-size: var(--t-13);
+    line-height: 20px;
+  }
+
+  .stack td.nil {
+    display: none;
+  }
+}

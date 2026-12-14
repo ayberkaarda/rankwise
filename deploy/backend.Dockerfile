@@ -24,10 +24,12 @@ COPY --from=build /app/.venv ./.venv
 COPY backend/alembic.ini ./
 COPY backend/migrations ./migrations
 COPY demo/corpus /demo/corpus
+COPY demo/golden/resilience.yaml /demo/golden/
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     RANKWISE_EMBEDDING_MODEL_DIR=/models/bge-small-en-v1.5 \
-    RANKWISE_DEMO_CORPUS_DIR=/demo/corpus
+    RANKWISE_DEMO_CORPUS_DIR=/demo/corpus \
+    RANKWISE_DEMO_GOLDEN_FILE=/demo/golden/resilience.yaml
 USER 10001
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --start-interval=1s --retries=3 \

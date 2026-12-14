@@ -42,12 +42,10 @@ test('moves a source to the table when it is done', async () => {
   expect(screen.getByText('gatehouse is ready to search.')).toBeInTheDocument();
 });
 
-test('opens the chunk counts of a source on demand', async () => {
-  const { api, calls } = stubFetch();
+test('opens the chunk counts of a source', async () => {
+  stubFetch();
   open();
   const courier = await row('courier');
-  const id = api.sources.find(({ name }) => name === 'courier')?.id ?? '';
-  expect(calls(`/api/sources/${id}/status`)).toHaveLength(0);
   await userEvent.click(within(courier).getByRole('button', { name: 'Show chunks by kind' }));
   expect(await screen.findByText('636')).toBeVisible();
   expect(within(courier).getByRole('button')).toHaveAttribute('aria-expanded', 'true');
@@ -233,4 +231,59 @@ test.each([
     'https://git.example.com/a.git{Enter}',
   );
   expect(await screen.findByRole('alert')).toHaveTextContent(message);
+});
+
+test('a source that is ready in part says so and can be tried again', async () => {
+  const { api } = stubFetch();
+  api.finishPartly('gatehouse', '3 files could not be parsed: a.py, b.py, c.py');
+  open();
+  const gatehouse = await row('gatehouse');
+  expect(await within(gatehouse).findByText(/3 files could not be parsed/)).toBeVisible();
+  expect(gatehouse).toHaveTextContent('Ready');
+  expect(gatehouse).not.toHaveTextContent('Failed');
+  expect(gatehouse).toHaveTextContent('1,060');
+  expect(within(gatehouse).getByRole('button', { name: 'Show chunks by kind' })).toBeVisible();
+
+  // The other ready sources are complete and offer nothing to repeat.
+  expect(
+    within(await row('courier')).queryByRole('button', { name: 'Try again' }),
+  ).not.toBeInTheDocument();
+
+  await userEvent.click(within(gatehouse).getByRole('button', { name: 'Try again' }));
+  expect(await within(await row('gatehouse')).findByText('Queued')).toBeVisible();
+});
+
+test('a document that is ready in part can be uploaded again', async () => {
+  const { api } = stubFetch();
+  api.finishPartly('http-field-guide.pdf', '2 pages have no text');
+  open();
+  const guide = await row('http-field-guide.pdf');
+  expect(await within(guide).findByText(/2 pages have no text/)).toBeVisible();
+  expect(within(guide).getByRole('link', { name: 'Upload it again' })).toBeVisible();
+});
+
+test('asks for the details of a settled source only when it is opened', async () => {
+  const { api, calls } = stubFetch();
+  open();
+  const courier = await row('courier');
+  api.finish('gatehouse');
+  expect(await row('gatehouse')).toHaveTextContent('Ready');
+  const path = (name: string) =>
+    `/api/sources/${api.sources.find((source) => source.name === name)?.id ?? ''}/status`;
+  expect(calls(path('courier'))).toHaveLength(0);
+  expect(calls(path('old-wiki'))).toHaveLength(0);
+
+  await userEvent.click(within(courier).getByRole('button', { name: 'Show chunks by kind' }));
+  expect(calls(path('courier'))).toHaveLength(1);
+});
+
+test('says that a failed update left the earlier version searchable', async () => {
+  const { api } = stubFetch();
+  api.sources = api.sources.map((source) =>
+    source.name === 'courier' ? { ...source, status: 'failed', error: 'Could not clone' } : source,
+  );
+  open();
+  expect(await row('courier')).toHaveTextContent(
+    'The update failed. Searches use the version indexed before. Could not clone',
+  );
 });

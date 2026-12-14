@@ -15,9 +15,15 @@ from rankwise.api import queue_depth
 from rankwise.api.app import create_app
 from rankwise.config import Settings
 from rankwise.db.session import create_engine, create_session_factory
+from rankwise.evaluation import runner
+from rankwise.evaluation.runner import TIMING_PASSES
+from rankwise.evaluation.variants import DEFAULT_VARIANTS
 from rankwise.ingest.pipeline import Pipeline
 from rankwise.ingest.queue import JobQueue, submit_document
+from rankwise.search.models import SearchConfig, SearchMode
+from rankwise.search.service import search
 from tests.support.corpus import Passage, add_source
+from tests.support.evaluation import GOLDEN, Lab
 from tests.support.hash_embedder import HashEmbedder
 from tests.support.recorder import Recorder, labels
 
@@ -167,3 +173,107 @@ async def test_a_broken_database_does_not_end_the_measuring(
         async with engine.begin() as connection:
             await connection.execute(text("ALTER TABLE hidden RENAME TO source"))
         await asyncio.wait_for(recorded.wait(), 5)
+
+
+@pytest.fixture
+async def lab(engine: AsyncEngine, database_url: str) -> Lab:
+    return await Lab.create(Settings(database_url=database_url), engine)
+
+
+async def test_an_experiment_is_one_trace_without_its_searches(
+    lab: Lab, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="rankwise")
+    recorder = Recorder()
+    experiment_id = await lab.submit()
+
+    await lab.work()
+
+    run = recorder.span("experiment")
+    assert run.attributes == {"experiment.id": str(experiment_id), "outcome": "done"}
+    passes = [span.name for span in recorder.spans() if span is not run]
+    assert passes == ["quality pass"] + ["timing pass"] * TIMING_PASSES
+    assert recorder.counts("rankwise.experiment.duration") == {labels({"outcome": "done"}): 1}
+    assert recorder.counts("rankwise.search.duration") == {}
+    assert recorder.counts("rankwise.search.stage.duration") == {}
+    _expect_no_names(recorder, caplog)
+
+    # Searches outside of experiments are measured as before.
+    config = SearchConfig(mode=SearchMode.KEYWORD)
+    await search(lab.engine, None, "jitter", config)
+    assert sum(recorder.counts("rankwise.search.duration").values()) == 1
+
+
+async def test_a_run_that_steps_aside_is_no_error(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="rankwise")
+    monkeypatch.setattr(runner, "_REPORT_SECONDS", 0)
+    await lab.submit()
+    async with lab.sessions.begin() as session:
+        await submit_document(session, name="a.md", content=b"text")
+    recorder = Recorder()
+
+    await lab.work()
+
+    assert recorder.counts("rankwise.experiment.duration") == {
+        labels({"outcome": "stepped_aside"}): 1
+    }
+    assert {span.status.status_code for span in recorder.spans()} == {StatusCode.UNSET}
+    _expect_no_names(recorder, caplog)
+
+
+async def test_a_failed_experiment_is_logged_without_its_message(
+    lab: Lab, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="rankwise")
+    async with lab.engine.begin() as connection:
+        await connection.execute(text("DELETE FROM chunk WHERE chunk_key = 'c.py#parse'"))
+    recorder = Recorder()
+    experiment_id = await lab.submit()
+
+    await lab.work()
+
+    assert "c.py#parse" in ((await lab.experiment(experiment_id)).error or "")
+    assert recorder.counts("rankwise.experiment.duration") == {labels({"outcome": "failed"}): 1}
+    assert f"The experiment {experiment_id} failed" in caplog.text
+    _expect_no_names(recorder, caplog)
+
+
+def _expect_no_names(recorder: Recorder, caplog: pytest.LogCaptureFixture) -> None:
+    written = caplog.text + json.dumps([span.to_json() for span in recorder.spans()])
+    names = ["modes", "small", "'repo'", "c.py", *(query.query for query in GOLDEN.queries)]
+    names += [query.id for query in GOLDEN.queries]
+    names += [variant.label for variant in DEFAULT_VARIANTS]
+    assert [name for name in names if name in written] == []
+
+
+async def test_jobs_that_lose_their_worker_are_counted(lab: Lab) -> None:
+    sources = JobQueue(lab.sessions, lease_seconds=60, max_attempts=2)
+    async with lab.sessions.begin() as session:
+        await submit_document(session, name="a.md", content=b"text")
+    recorder = Recorder()
+
+    async def lose(claim: object) -> None:
+        assert claim is not None
+        async with lab.engine.begin() as connection:
+            await connection.execute(text("UPDATE source SET lease_expires_at = now()"))
+
+    await lose(await sources.claim())
+    assert recorder.counts("rankwise.job.expired_leases") == {}
+    await lose(await sources.claim())
+    assert await sources.claim() is None
+
+    await lab.submit()
+    assert await lab.queue.claim() is not None
+    await lab.expire_lease()
+    assert await lab.queue.claim() is not None
+
+    assert recorder.counts("rankwise.job.expired_leases") == {
+        labels({"job.type": job_type, "job.action": action}): 1
+        for job_type, action in (
+            ("ingestion", "retried"),
+            ("ingestion", "given_up"),
+            ("experiment", "retried"),
+        )
+    }

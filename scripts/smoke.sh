@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks a running Compose stack from the outside. Needs bash and curl.
+# Checks a running Compose stack from the outside. Needs bash and curl, and Docker Compose for the
+# logs. COMPOSE_PROJECT_NAME names the stack if it does not run under its usual name.
 set -euo pipefail
 
 web_url="${WEB_URL:-http://127.0.0.1:5480}"
@@ -10,6 +11,8 @@ grafana_url="${GRAFANA_URL:-http://127.0.0.1:3480}"
 wait_seconds="${SMOKE_WAIT_SECONDS:-120}"
 # Embedding the demo corpus is CPU work, which takes minutes on a small machine.
 ingest_wait_seconds="${SMOKE_INGEST_WAIT_SECONDS:-600}"
+# The default experiment runs about two thousand searches one after another.
+experiment_wait_seconds="${SMOKE_EXPERIMENT_WAIT_SECONDS:-600}"
 
 pass() { printf 'ok    %s\n' "$1"; }
 fail() {
@@ -37,7 +40,7 @@ check_health() {
 fetch() { curl --silent --show-error --fail --max-time 10 "$1"; }
 
 # Prints one field of a flat JSON object: the number, or the text without its quotes.
-json_field() { grep -oE "\"$1\":(\"[^\"]*\"|-?[0-9]+)" <<<"$2" | head -n 1 | cut -d: -f2- | tr -d '"'; }
+json_field() { grep -oE "\"$1\":(\"[^\"]*\"|-?[0-9]+(\.[0-9]+)?(e-?[0-9]+)?)" <<<"$2" | head -n 1 | cut -d: -f2- | tr -d '"'; }
 
 check_demo_corpus() {
   local sources demo id body status count kind deadline=$((SECONDS + ingest_wait_seconds))
@@ -65,18 +68,24 @@ check_demo_corpus() {
   pass "demo corpus is ingested: $count chunks, $body"
 }
 
-# How many searches of the API Prometheus knows of: hybrid ones that ran every stage.
-count_searches() {
-  local query body
-  query='min(sum by (search_stage) (rankwise_search_stage_duration_seconds_count'
-  query+='{job="rankwise-api",search_mode="hybrid"}))'
+# Prints the whole number that a PromQL query returns, or 0 if it finds nothing.
+count_in_prometheus() {
+  local body
   body="$(curl --silent --show-error --fail --max-time 10 --get "$prometheus_url/api/v1/query" \
-    --data-urlencode "query=$query")" || fail "Prometheus: request failed"
+    --data-urlencode "query=$1")" || fail "Prometheus: request failed"
   grep -oE '"[0-9]+"\]' <<<"$body" | tr -d '"]' || echo 0
 }
 
+# The hybrid searches of the API that ran every stage.
+count_searches() {
+  count_in_prometheus 'min(sum by (search_stage) (rankwise_search_stage_duration_seconds_count{job="rankwise-api",search_mode="hybrid"}))'
+}
+
+# The word is different in every run, so that old log lines cannot hide or cause a failure.
+word="smokeprobe$RANDOM$RANDOM"
+
 check_telemetry() {
-  local word=smokeprobe stage trace_id trace before missing deadline=$((SECONDS + wait_seconds))
+  local stage trace_id trace before missing deadline=$((SECONDS + wait_seconds))
   before="$(count_searches)"
   trace_id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
   curl --silent --show-error --fail --max-time 10 --output /dev/null \
@@ -103,8 +112,93 @@ check_telemetry() {
   done
   pass "the stages of a search are measured in Prometheus"
 
+  until (($(count_in_prometheus 'sum(max_over_time(rankwise_experiment_duration_seconds_count{outcome="done"}[3d]))') > 0)); do
+    ((SECONDS < deadline)) || fail "the experiment was not counted in Prometheus"
+    sleep 1
+  done
+  # Its two thousand searches would hide those of people.
+  (($(count_in_prometheus 'sum(rankwise_search_duration_seconds_count{job!="rankwise-api"}) or vector(0)') == 0)) ||
+    fail "the searches of an experiment are counted like those of the API"
+  pass "the experiment is measured in Prometheus, and its searches are kept out"
+
   fetch "$grafana_url/api/dashboards/uid/rankwise" >/dev/null || fail "Grafana has no dashboard"
   pass "the dashboard is there without a login"
+}
+
+check_search() {
+  local mode="$1" body first
+  body="$(fetch "$web_url/api/search?q=retry+with+exponential+backoff&mode=$mode&k=3")" ||
+    fail "$mode search: request failed"
+  first="$(json_field chunk_key "$body")"
+  [[ -n "$first" ]] || fail "$mode search has no result: $body"
+  # The side that a mode does not use is null, and hybrid adds up the two sides.
+  case "$mode" in
+    keyword) [[ "$body" == *'"explain":{"keyword":{"rank":1,'*'"vector":null,'* ]] ;;
+    vector) [[ "$body" == *'"explain":{"keyword":null,"vector":{"rank":1,'* ]] ;;
+    hybrid) [[ "$body" == *'"contribution":0.'*'"fused_score":0.'* ]] ;;
+  esac || fail "$mode search does not explain its first result: $body"
+  pass "$mode search finds and explains $first"
+}
+
+# Prints "nDCG@10 Recall@5 Recall@10 MRR@10 p50 p95" of one variant, or fails without all of them.
+metrics_of() {
+  local name value
+  for name in ndcg@10 recall@5 recall@10 mrr@10; do
+    value="$(json_field "$name" "$1")"
+    awk -v v="$value" 'BEGIN { exit !(v != "" && v >= 0 && v <= 1) }' || return 1
+    printf '%s ' "$value"
+  done
+  for name in p50 p95; do
+    value="$(json_field "$name" "$1")"
+    awk -v v="$value" 'BEGIN { exit !(v > 0) }' || return 1
+    printf '%s ' "$value"
+  done
+}
+
+# Checks that the numbers are there and possible, not which variant is best.
+check_experiment() {
+  local list id body status variants line metrics count=0 deadline=$((SECONDS + experiment_wait_seconds))
+  list="$(fetch "$api_url/api/experiments")" || fail "experiments: request failed"
+  # The newest is first, so the seeded one is the last with this name.
+  id="$(grep -oE '\{"id":"[^"]+","name":"Keyword, vector and hybrid"' <<<"$list" | tail -n 1 | cut -d'"' -f4)"
+  [[ -n "$id" ]] || fail "the default experiment is not listed: $list"
+
+  while true; do
+    body="$(fetch "$web_url/api/experiments/$id")" || fail "experiment: request failed"
+    status="$(grep -oE '"status":"[a-z]+"' <<<"$body" | head -n 1 | cut -d'"' -f4)"
+    [[ "$status" != 'done' ]] || break
+    [[ "$status" != failed ]] || fail "the experiment failed: $body"
+    ((SECONDS < deadline)) || fail "no result after ${experiment_wait_seconds}s: ${body:0:600}"
+    sleep 2
+  done
+
+  # One variant per line. The scores per query come after the variants.
+  variants="${body#*'"variants":['}"
+  variants="${variants%%'],"per_query":'*}"
+  printf '\n%-22s %8s %9s %10s %8s %8s %8s\n' variant nDCG@10 Recall@5 Recall@10 MRR@10 p50_ms p95_ms
+  while IFS= read -r line; do
+    metrics="$(metrics_of "$line")" || fail "metrics are missing or out of range: $line"
+    # shellcheck disable=SC2086 # six numbers
+    LC_ALL=C printf '%-22s %8.4f %9.4f %10.4f %8.4f %8.1f %8.1f\n' "$(json_field label "$line")" $metrics
+    count=$((count + 1))
+  done <<<"${variants//'},{"label"'/$'},\n{"label"'}"
+  printf '\n'
+  ((count == 6)) || fail "expected 6 variants, found $count"
+  pass "the default experiment is done: $(json_field query_count "$body") queries, $count variants"
+}
+
+# check_telemetry has searched for the word through the proxy.
+check_logs() {
+  local service logs compose_file
+  compose_file="$(dirname "${BASH_SOURCE[0]}")/../deploy/docker-compose.yml"
+  for service in web api worker; do
+    logs="$(docker compose --file "$compose_file" logs --no-color --no-log-prefix "$service" 2>&1)" ||
+      fail "the log of $service cannot be read: $logs"
+    [[ -n "$logs" ]] || fail "the log of $service is empty, is COMPOSE_PROJECT_NAME right?"
+    [[ "$logs" != *"$word"* ]] || fail "the log of $service contains the words of a search"
+    [[ "$service" == worker || "$logs" == *"/api/search"* ]] || fail "$service does not log searches"
+  done
+  pass "searches are logged without their words"
 }
 
 wait_for "$api_url/api/health"
@@ -127,4 +221,7 @@ missing="$(curl --silent --max-time 10 --write-out ' %{http_code}' "$web_url/api
 pass "unknown API route answers with the error format"
 
 check_demo_corpus
+for mode in keyword vector hybrid; do check_search "$mode"; done
+check_experiment
 check_telemetry
+check_logs

@@ -1,20 +1,12 @@
-import { AxeBuilder } from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
 
+import { expectSound } from './checks';
 import { LIVE, mockApi } from './mock';
 
 const QUERY = 'retry with exponential backoff';
 
 const results = (page: Page) => page.getByRole('region', { name: 'Results' });
 const titles = (page: Page) => results(page).getByRole('heading', { level: 3 }).allTextContents();
-
-async function expectAccessible(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  const summary = violations.map(
-    ({ id, impact, nodes }) => `${impact ?? '?'} ${id}: ${nodes[0]?.html ?? ''}`,
-  );
-  expect(summary).toEqual([]);
-}
 
 let foreign: string[];
 
@@ -122,7 +114,9 @@ test('sources: progress, chunk counts and a new repository', async ({ page }) =>
   await page.goto('/');
   await page.getByRole('navigation').getByRole('link', { name: 'Sources' }).click();
   await expect(page.getByRole('heading', { name: 'Sources', level: 1 })).toBeVisible();
-  await page.getByRole('button', { name: 'Show chunks by kind' }).first().click();
+  // By name, because others may have added sources to a running stack. This one is always there.
+  const source = page.getByRole('row', { name: LIVE ? /^resilience/ : /^courier/ });
+  await source.getByRole('button', { name: 'Show chunks by kind' }).click();
   await expect(page.locator('.table .kinds')).toContainText('Function');
 
   // A running stack keeps its data. Only the mock takes a new source.
@@ -149,11 +143,7 @@ for (const theme of ['dark', 'light'] as const) {
         await page.waitForLoadState('networkidle');
         const folded = page.locator('.rail .fold');
         for (const button of await folded.all()) if (await button.isVisible()) await button.click();
-        await expectAccessible(page);
-        const overflow = await page.evaluate(
-          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        );
-        expect(overflow, path).toBe(0);
+        await expectSound(page);
       }
     });
   }

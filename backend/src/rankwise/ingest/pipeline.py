@@ -8,7 +8,6 @@ import threading
 import time
 from collections import Counter, deque
 from collections.abc import Callable
-from contextlib import suppress
 from dataclasses import asdict, dataclass
 from importlib.metadata import version
 from typing import Any
@@ -24,7 +23,8 @@ from rankwise.ingest.errors import IngestError, InterruptedFileError, UnusableFi
 from rankwise.ingest.formats import ChunkingOptions
 from rankwise.ingest.git import FetchLimits, GitFetcher, Remote, SourceFile, resolve_remote
 from rankwise.ingest.isolation import IsolatedChunker
-from rankwise.ingest.queue import Claim, ClaimLostError, JobQueue
+from rankwise.ingest.queue import Claim, JobQueue
+from rankwise.jobs import JobLimits, run_job
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +48,6 @@ _PARSE_REPORT_SECONDS = 1.0
 # the second limit, a repository could buy a timeout for each of its files several times over.
 _PARSE_ATTEMPTS = 3
 _MAX_PARSE_RETRIES = 20
-
-_INTERNAL_ERROR = "Ingestion failed because of an internal error"
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,56 +108,16 @@ class Pipeline:
 
     async def run(self, claim: Claim) -> None:
         """Ingest a source and record the outcome. Raises only if the database is unreachable."""
-        started = time.monotonic()
-        heartbeat = asyncio.create_task(self._keep_lease(claim))
-        with telemetry.observe_ingestion(claim.source_id, claim.kind) as run:
-            try:
-                failure = await self._attempt(claim, run)
-                if failure is None:
-                    seconds = time.monotonic() - started
-                    logger.info("source %s is ready after %.1f s", claim.source_id, seconds)
-                else:
-                    await self._queue.fail(claim, failure)
-            except ClaimLostError:
-                run.outcome = "superseded"
-                logger.info("source %s was taken over, this result is dropped", claim.source_id)
-            except asyncio.CancelledError:
-                run.outcome = "interrupted"
-                with suppress(ClaimLostError):
-                    await self._queue.release(claim)
-                raise
-            finally:
-                heartbeat.cancel()
-
-    async def _attempt(self, claim: Claim, run: telemetry.IngestRun) -> str | None:
-        """Return None on success, or the message for the user."""
-        run.outcome = "failed"
-        try:
-            async with asyncio.timeout(self._settings.job_timeout_seconds):
-                run.outcome = await self._ingest(claim)
-        except ClaimLostError:
-            raise
-        except IngestError as error:
-            logger.warning("ingesting %s failed: %s", claim.source_id, error)
-            return str(error)
-        except TimeoutError:
-            run.outcome = "timeout"
-            logger.warning("ingesting %s exceeded the time limit", claim.source_id)
-            return "Ingestion took too long"
-        except Exception:
-            logger.exception("ingesting %s failed", claim.source_id)
-            return _INTERNAL_ERROR
-        return None
-
-    async def _keep_lease(self, claim: Claim) -> None:
-        while True:
-            await asyncio.sleep(self._settings.worker_lease_seconds / 3)
-            try:
-                await self._queue.extend_lease(claim)
-            except ClaimLostError:
-                return
-            except Exception:
-                logger.warning("could not extend the lease of %s", claim.source_id, exc_info=True)
+        await run_job(
+            self._queue,
+            claim,
+            self._ingest,
+            activity="Ingestion",
+            observation=telemetry.observe_ingestion(claim.source_id, claim.kind),
+            limits=JobLimits(
+                self._settings.worker_lease_seconds, self._settings.job_timeout_seconds
+            ),
+        )
 
     async def _ingest(self, claim: Claim) -> str:
         """Return how it ended, for the metrics."""

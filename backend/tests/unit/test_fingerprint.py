@@ -21,7 +21,9 @@ WITHOUT_EFFECT = {
     "max_upload_bytes",
     "max_unfinished_jobs",
     "max_stored_upload_bytes",
+    "max_unfinished_experiments",
     "demo_corpus_dir",
+    "demo_golden_file",
     # Running out of time never completes a revision.
     "fetch_timeout_seconds",
     "parse_timeout_seconds",

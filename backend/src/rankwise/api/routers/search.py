@@ -44,7 +44,9 @@ async def get_search(
         uuid.UUID | None, Query(description="Search one source only. An unknown id has no results.")
     ] = None,
 ) -> SearchResponse | JSONResponse:
-    """Search the chunks of all ready sources and explain every result.
+    """Search all stored chunks and explain every result.
+
+    A source that is being updated, or whose update failed, is searched as it was last ingested.
 
     Quoted phrases and exclusions hold for every result, also for those that only the vector side
     found. With `OR` a result has to satisfy one alternative. An alternative of plain words does not

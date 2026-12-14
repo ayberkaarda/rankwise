@@ -34,6 +34,7 @@ pale grey is hybrid.
   newest slow searches.
 - **Requests**: requests per second, search timeouts, 5xx and 4xx answers.
 - **Ingestion**: waiting and running sources, chunks stored, runs by outcome, mean time per stage.
+- **Experiments and lost workers**: experiment runs by outcome, and the jobs of killed workers.
 
 There are two ways from a latency to its trace. Every dot on the p95 panel is a real search: point at
 it and follow _Open the trace_. In the table of recent searches, click the duration. Both open the
@@ -46,8 +47,9 @@ Things to know when reading it:
   the exact time of one search from its trace.
 - The stages of a hybrid search do not add up to its total. `keyword` runs while the query is embedded,
   `vector` follows, and parsing the query and connecting to the database belong to no stage.
-- The latency panels show the searches of the API only. Other processes that search are kept apart by
-  the label `job`.
+- The latency panels show the searches of the API only. The searches of an experiment are neither traced nor
+  measured here: there are thousands of them, and exporting them would disturb the latencies that the
+  experiment itself records.
 - A dashboard file that was changed is picked up by `docker compose restart grafana`.
 
 Nobody has to log in, because visitors get the role _Viewer_. There is no administrator behind it:
@@ -60,6 +62,7 @@ _Explore_, so use the interfaces of Prometheus and Tempo for queries of your own
 | --------------------- | ------- | --------------------------------------------------------------- |
 | `<method> <route>`    | API     | `search`, below it `embed`, `keyword`, `vector`, `fuse`, `explain` |
 | `ingest`              | worker  | `fetch`, `parse`, `embed`, `store`                              |
+| `experiment`          | worker  | `quality pass`, then one `timing pass` for each repetition      |
 
 A mode has only the stages that it runs: `keyword` searches have no `embed`, `vector` and `fuse`, for
 example. If an ingestion replaces a chunk while it is being searched, the search runs its database
@@ -67,6 +70,7 @@ stages again, so that they appear twice.
 
 - `search` and its stages carry `search.mode` and `search.fusion`, which is `none` outside hybrid mode.
 - `ingest` carries `source.id`, `source.kind` and `outcome`.
+- `experiment` carries `experiment.id` and `outcome`.
 - A span that failed has the status _error_ and `error.type`, the name of the exception.
 - The API continues a trace from a `traceparent` header. It ignores `tracestate` and `baggage`.
 - Health checks are counted in the metrics, but get no trace and no log line.
@@ -85,6 +89,8 @@ The names are those in Prometheus. Durations are histograms in seconds, with `_b
 | `rankwise_ingest_stage_duration_seconds` | `ingest_stage`; completed stages only                                  |
 | `rankwise_ingest_chunks_total`           | `chunk_kind`                                                           |
 | `rankwise_ingest_queue_jobs`             | `status`: `queued`, `running`; a gauge                                 |
+| `rankwise_experiment_duration_seconds`   | `outcome`, see below                                                   |
+| `rankwise_job_expired_leases_total`      | `job_type`: `ingestion`, `experiment`; `job_action`: `retried`, `given_up` |
 
 Every label takes its values from a small fixed set. The route is the declared template, such as
 `/api/sources/{source_id}`; a path that matches none is counted as `unmatched`.
@@ -92,7 +98,14 @@ Every label takes its values from a small fixed set. The route is the declared t
 Outcomes of an ingestion run: `ready`; `incomplete`, if some files could not be processed in time;
 `unchanged`; `failed`; `timeout`; `superseded`, if a newer submission took the source over;
 `interrupted`, if the worker was stopped and gave the source back; `error`, if the database was lost.
-A worker that is killed reports nothing, its source only stays `running` until the lease ends.
+
+Outcomes of an experiment run: `done`; `stepped_aside`, if a source was waiting, so that the run was
+dropped and starts over after the ingestion; and `failed`, `timeout`, `superseded`, `interrupted` and
+`error` with the same meaning as above.
+
+A worker that is killed cannot report an outcome. Its job stays `running` until the lease ends, and the
+next worker that looks for work counts it in `rankwise_job_expired_leases_total`: as `retried` if it takes
+the job up again, or as `given_up` if the job has used up its attempts and fails.
 
 The API measures the queue and not the worker, because a queue grows exactly when no worker runs.
 
@@ -116,12 +129,12 @@ Both processes write one JSON object per line to stderr:
 }
 ```
 
-`trace_id` is there whenever the line belongs to a request or an ingestion run, and telemetry is on.
+`trace_id` is there whenever the line belongs to a request, an ingestion or an experiment, and telemetry is on.
 
 ## What never leaves the process
 
-Spans, metrics and the logs of both processes contain no query text, document text, file names, URLs or
-credentials:
+Spans, metrics and the logs of both processes contain no query text, document text, file names, URLs,
+names of sources and experiments, labels of variants or credentials:
 
 - The access log of the server is off, because it quotes the query string. The line above replaces it.
 - The telemetry that FastAPI has built in is off, because it puts the query string into every span.
@@ -129,11 +142,13 @@ credentials:
   included only for failed connections and system calls, as other messages may quote values.
 - A file that cannot be ingested is reported by the id of its source. The error output of Git is logged
   without URLs, the name of the host and everything that the server sent.
+- The reason why an experiment failed may name its source, queries and variants. It is stored with the
+  experiment and shown there, and the log has only its id.
 
-A source id can be resolved through `/api/sources`, by whoever may use the API.
+The ids can be resolved through the API, by whoever may use it.
 
-This does not cover the web container: nginx writes its usual access log, with the query string of every
-search that goes through the web interface.
+The access log of nginx in the web container has a format of its own, with the path but without the query
+string.
 
 ## Configuration
 
@@ -173,4 +188,5 @@ CPU time for the six spans and their measurements in a hybrid search.
 ## Checking it
 
 `bash scripts/smoke.sh` sends a hybrid search with a trace id of its own. It then waits until Tempo
-returns a trace with all stages and without the query, and until Prometheus has counted them.
+returns a trace with all stages and without the query, and until Prometheus has counted them. It also
+checks that the default experiment was measured, and that the words of the search are in no log.

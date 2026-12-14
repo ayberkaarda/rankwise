@@ -31,7 +31,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from rankwise.embedding.artifacts import EMBEDDING_DIMENSIONS
 
 # The Alembic head that these models describe. Every new migration must update it.
-SCHEMA_REVISION = "0002"
+SCHEMA_REVISION = "0003"
 
 
 class SourceKind(StrEnum):
@@ -103,6 +103,7 @@ class Base(DeclarativeBase):
         datetime: DateTime(timezone=True),
         dict[str, Any]: JSONB,
         list[str]: ARRAY(Text),
+        list[float]: ARRAY(Float),
     }
 
 
@@ -204,18 +205,37 @@ class Chunk(Base):
 
 
 class EvalSet(Base):
+    """One version of a golden set. Its queries never change once they are stored.
+
+    A changed golden file becomes a new row and marks the old one as superseded, so experiments keep
+    pointing at the labels that they were measured with.
+    """
+
     __tablename__ = "eval_set"
-    __table_args__ = (UniqueConstraint("name"),)
+    __table_args__ = (
+        Index(
+            "uq_eval_set_current_name",
+            "name",
+            unique=True,
+            postgresql_where=text("NOT superseded"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    # The source whose chunks the relevant keys name.
+    source_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("source.id", ondelete="RESTRICT"))
     name: Mapped[str]
     description: Mapped[str] = mapped_column(server_default="")
+    # Digest of everything that the golden file says.
+    sha256: Mapped[str]
+    superseded: Mapped[bool] = mapped_column(server_default=text("false"))
 
 
 class EvalQuery(Base):
     __tablename__ = "eval_query"
     __table_args__ = (
         UniqueConstraint("eval_set_id", "position"),
+        UniqueConstraint("eval_set_id", "key"),
         # Target of the composite foreign key in ExperimentQueryResult.
         UniqueConstraint("id", "eval_set_id"),
         # One key per line: a line without visible characters is a null or blank key.
@@ -229,13 +249,19 @@ class EvalQuery(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     eval_set_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("eval_set.id", ondelete="CASCADE"))
     position: Mapped[int]
+    # The id in the golden file. It stays the same across versions and installations.
+    key: Mapped[str]
     query: Mapped[str]
     category: Mapped[str]
     relevant_chunk_keys: Mapped[list[str]]
 
 
 class Experiment(Base):
-    """A run of one evaluation set over several variants; `config` holds the variant list."""
+    """A run of one evaluation set over several variants; `config` holds the variant list.
+
+    Like a source, the row is also the job. Results are stored together with the status `done`, so
+    an unfinished or failed experiment has none.
+    """
 
     __tablename__ = "experiment"
     __table_args__ = (
@@ -243,6 +269,7 @@ class Experiment(Base):
             "progress_done >= 0 AND progress_total >= 0 AND progress_done <= progress_total",
             name="progress",
         ),
+        CheckConstraint("attempts >= 0", name="attempts"),
         # Target of the composite foreign key in ExperimentQueryResult.
         UniqueConstraint("id", "eval_set_id"),
     )
@@ -259,6 +286,14 @@ class Experiment(Base):
     progress_total: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     error: Mapped[str | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    # Fingerprint of the source when the first attempt started. Later attempts must find the same.
+    source_fingerprint: Mapped[str | None]
+    # Everything else that the measurements depend on, stored with them.
+    provenance: Mapped[dict[str, Any] | None]
+    queued_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    claim_token: Mapped[uuid.UUID | None]
+    lease_expires_at: Mapped[datetime | None]
 
 
 class ExperimentResult(Base):
@@ -286,8 +321,27 @@ class ExperimentResult(Base):
     value: Mapped[float] = mapped_column(Float)
 
 
+class ExperimentComparison(Base):
+    """Mean nDCG@10 of a variant minus that of the best single mode, with a 95% interval."""
+
+    __tablename__ = "experiment_comparison"
+    __table_args__ = (
+        CheckConstraint("ci_low <= ci_high", name="interval"),
+        CheckConstraint("variant_label <> baseline_label", name="baseline"),
+    )
+
+    experiment_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("experiment.id", ondelete="CASCADE"), primary_key=True
+    )
+    variant_label: Mapped[str] = mapped_column(primary_key=True)
+    baseline_label: Mapped[str]
+    delta: Mapped[float] = mapped_column(Float)
+    ci_low: Mapped[float] = mapped_column(Float)
+    ci_high: Mapped[float] = mapped_column(Float)
+
+
 class ExperimentQueryResult(Base):
-    """Metrics and latency of one query under one variant; the aggregates derive from these."""
+    """Metrics and latencies of one query under one variant; the aggregates derive from these."""
 
     __tablename__ = "experiment_query_result"
     __table_args__ = (
@@ -303,7 +357,11 @@ class ExperimentQueryResult(Base):
             ondelete="RESTRICT",
         ),
         CheckConstraint("first_relevant_rank >= 1", name="first_relevant_rank"),
-        CheckConstraint("latency_ms >= 0", name="latency"),
+        CheckConstraint(
+            "cardinality(latencies_ms) > 0 AND array_position(latencies_ms, NULL) IS NULL "
+            "AND 0 <= ALL (latencies_ms)",
+            name="latencies",
+        ),
     )
 
     experiment_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
@@ -315,4 +373,5 @@ class ExperimentQueryResult(Base):
     mrr_at_10: Mapped[float] = mapped_column(Float)
     ndcg_at_10: Mapped[float] = mapped_column(Float)
     first_relevant_rank: Mapped[int | None]
-    latency_ms: Mapped[float] = mapped_column(Float)
+    # One value per timing pass.
+    latencies_ms: Mapped[list[float]]

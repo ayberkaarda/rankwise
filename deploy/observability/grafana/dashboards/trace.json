@@ -61,7 +61,7 @@
       "id": 1,
       "type": "traces",
       "title": "",
-      "description": "The spans of one request or ingestion run.",
+      "description": "The spans of one request, ingestion or experiment.",
       "datasource": {
         "type": "tempo",
         "uid": "tempo"

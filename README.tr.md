@@ -206,6 +206,10 @@ Compose; PostgreSQL'i, API'yi, bir worker'ı ve web uygulamasını başlatır, d
 | API | <http://localhost:8480/api/health> |
 | API başvurusu | <http://localhost:8480/api/docs> (betiklerini bir CDN'den yükler) |
 | PostgreSQL | `127.0.0.1:55480` |
+| Grafana | <http://localhost:3480> |
+| Prometheus | <http://localhost:9480> |
+| Tempo | <http://localhost:3482/ready> (trace API'si, sayfası yok) |
+| OpenTelemetry collector | <http://localhost:4480> (HTTP üzerinden OTLP kabul eder) |
 
 Komut satırından arayın:
 
@@ -273,6 +277,20 @@ npm run dev
 
 `--loop` seçeneği yalnızca Windows'ta gerekir; psycopg orada varsayılan olay döngüsünü kullanamaz. Ayarlar [docs/search.md](docs/search.md#settings) ve [docs/ingestion.md](docs/ingestion.md#limits-and-settings) dosyalarında listelenir.
 
+## Gözlemlenebilirlik
+
+Yığında bir OpenTelemetry collector, Prometheus, Tempo ve hazır bir panoyla gelen Grafana bulunur. Grafana bu panoyu giriş istemeden açar; ziyaretçiler bakabilir ama hiçbir şeyi değiştiremez.
+
+- **Metrikler.** Moda göre (`rankwise_search_duration_seconds`) ve aşamaya göre (`rankwise_search_stage_duration_seconds`) arama gecikmesi, istekler ve hatalar, içe alma kuyruğu (`rankwise_ingest_queue_jobs`), sonuca göre içe almalar ve deneyler, worker'ını kaybeden işler (`rankwise_job_expired_leases_total`).
+- **Trace'ler.** Her istek için bir trace ve aramanın her aşaması için bir span: `embed`, `keyword`, `vector`, `fuse` ve `explain`. İçe almaların ve deneylerin de trace'leri vardır. p95 panelindeki bir nokta ya da son aramalar tablosundaki bir süre, ait olduğu trace'i açar.
+- **Loglar.** API ve worker her satıra `trace_id` içeren bir JSON nesnesi yazar.
+
+Sorgular, belge metinleri, dosya adları ve URL'ler metriklere, trace'lere ya da loglara hiç girmez. Collector çalışmıyorsa geri kalan her şey eskisi gibi işler.
+
+<img src="docs/images/app/grafana.png" alt="Yük altındaki Rankwise Grafana panosu: en üstte anahtar kelime, vektör ve hibrit aramaların p50 ile p95 değerleri ve arama sayısı; zaman içinde moda göre p50 ve p95, izlenen aramalar için birer nokta; her mod için embed, keyword, vector, fuse ve explain aşamalarının ortalama süresi; son yavaş aramaların tablosu; saniyedeki istekler ve hatalar; içe alma kuyruğu, dakikada kaydedilen parçalar, sonuca göre içe almalar ve aşama başına ortalama süre; sonuca göre deneyler ve worker'ını kaybeden işler" width="900">
+
+Bütün metrikler, trace yapısı, ayarlar ve ölçülen ek yük [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) dosyasında.
+
 ## Testleri çalıştırma
 
 ```sh
@@ -336,7 +354,7 @@ Değerlendirme deneyleri, benchmark'lar ve bir Grafana yığını geliştiriliyo
 - **Adlar tek kelimedir.** `withJitter` anahtar kelime tarafı için tek kelimedir, yani `jitter` onu orada bulmaz. Bir dosya yolu da tek kelimedir; bu yüzden bir klasör adı içindeki dosyaları seçmez ([Query syntax](docs/search.md#query-syntax)).
 - **Uzun parçaların vektörü eksiktir.** Model 512 token okur. Demo derlemindeki 1.425 parçanın 39'u daha uzundur ve vektörleri yalnızca baş kısımlarını kapsar.
 - **Dört programlama dili.** Diğer dillerdeki kod ve sözdizimi hatası olan dosyalar atlanır. Sabitlerin, değişkenlerin ve tip takma adlarının (type alias) kendi parçaları yoktur.
-- **Güncellenen kaynak sonuçlarda görünmez.** Yeniden gönderilen bir kaynak, güncellemesi başarıyla bitene kadar sonuçlardan çıkar. Güncelleme başarısız olursa bir sonraki başarılı güncellemeye kadar dışarıda kalır.
+- **Kaynak güncellenirken sonuçlar eski kalabilir.** Güncelleme başarıyla bitene kadar aramalar önceden indekslenmiş sürümü kullanır. Güncelleme başarısız olursa bu durum bir sonraki başarılı güncellemeye kadar sürer.
 - **Yalnızca herkese açık depolar.** Varsayılan dal okunur; dal seçimi ve bir Git sunucusunda oturum açma yoktur.
 - **Kaynaklar silinemez.** Ne sayfadan ne de API'den bir kaynağı kaldırmak henüz mümkün.
 

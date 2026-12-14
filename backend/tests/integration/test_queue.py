@@ -12,12 +12,12 @@ from rankwise.db.models import Chunk, IngestStage, Source, SourceStatus
 from rankwise.db.session import create_engine, create_session_factory
 from rankwise.ingest.queue import (
     Claim,
-    ClaimLostError,
     JobQueue,
     Submission,
     submit_document,
     submit_repository,
 )
+from rankwise.jobs import ClaimLostError
 from tests.support.hash_embedder import HashEmbedder
 
 type Sessions = async_sessionmaker[AsyncSession]

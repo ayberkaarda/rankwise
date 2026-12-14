@@ -20,7 +20,11 @@ export function SearchPage() {
   const [, navigate] = useLocation();
   const params = useMemo(() => parseParams(query), [query]);
   const sources = useSearchableSources();
-  const ready = useMemo(() => sources?.filter(({ status }) => status === 'ready') ?? [], [sources]);
+  // A source keeps its chunks while it is updated and after a failed update, whatever its status is.
+  const searchable = useMemo(
+    () => sources?.filter(({ chunk_count: chunks }) => chunks > 0) ?? [],
+    [sources],
+  );
 
   const gestureRef = useRef<Gesture>(NO_GESTURE);
   const lastDrag = useRef<number | null>(null);
@@ -47,7 +51,7 @@ export function SearchPage() {
 
   let body = null;
   let announcement = '';
-  if (sources !== null && ready.length === 0) {
+  if (sources !== null && searchable.length === 0) {
     body = <NothingIndexed sources={sources} />;
   } else if (!params.q) {
     body = <BeforeFirstQuery onChange={change} />;
@@ -78,7 +82,8 @@ export function SearchPage() {
         <NoResults params={params} onChange={change} />
       );
   } else if (slow) {
-    const label = ready.length > 0 ? `Searching ${plural(ready.length, 'source')}` : 'Searching';
+    const label =
+      searchable.length > 0 ? `Searching ${plural(searchable.length, 'source')}` : 'Searching';
     announcement = label;
     body = <FirstLoad label={label} />;
   }
@@ -86,7 +91,7 @@ export function SearchPage() {
   return (
     <>
       <h1 className="vh">Search</h1>
-      <SearchControls params={params} sources={ready} onChange={change} />
+      <SearchControls params={params} sources={searchable} onChange={change} />
       <p className="vh" role="status">
         {announcement}
       </p>
