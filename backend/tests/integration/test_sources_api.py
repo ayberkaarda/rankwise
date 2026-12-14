@@ -212,9 +212,9 @@ def test_seed_demo_queues_the_corpus_once(
     main(["seed-demo"])
     main(["seed-demo"])
 
-    first, second = capsys.readouterr().out.splitlines()
-    assert first == second
-    assert first.startswith("resilience: queued as source ")
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:3] == lines[3:]
+    assert lines[0].startswith("resilience: queued as source ")
 
 
 async def test_demo_corpus_is_ingested(client: AsyncClient, settings: Settings) -> None:
