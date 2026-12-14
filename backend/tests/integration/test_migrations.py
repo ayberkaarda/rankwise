@@ -1,7 +1,8 @@
 from alembic import command
+from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, create_engine, inspect, text
 
-from rankwise.db.models import Base
+from rankwise.db.models import SCHEMA_REVISION, Base
 from tests.integration.conftest import make_alembic_config
 
 # Autogenerate ignores CHECK constraints, generated columns and index options,
@@ -32,6 +33,11 @@ _CATALOG_QUERIES = (
 def _catalog(engine: Engine) -> list[set[tuple[object, ...]]]:
     with engine.connect() as connection:
         return [{tuple(row) for row in connection.execute(text(q))} for q in _CATALOG_QUERIES]
+
+
+def test_models_name_the_migration_head() -> None:
+    script = ScriptDirectory.from_config(make_alembic_config(""))
+    assert script.get_heads() == [SCHEMA_REVISION]
 
 
 def test_upgrade_downgrade_upgrade(empty_database_url: str) -> None:
