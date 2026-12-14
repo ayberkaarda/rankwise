@@ -14,7 +14,8 @@ docker compose -f deploy/docker-compose.yml up --build
 ```
 
 Then open <http://localhost:5480>. The first build downloads the embedding model into the image;
-after that the stack needs no network access and no API key.
+after that the stack needs no API key and no network access. The one exception is the Swagger page at
+`/api/docs`, which loads its scripts and styles from a CDN.
 
 | Service    | Address                            |
 | ---------- | ---------------------------------- |

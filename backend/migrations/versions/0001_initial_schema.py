@@ -156,7 +156,9 @@ def upgrade() -> None:
         sa.Column("category", sa.Text(), nullable=False),
         sa.Column("relevant_chunk_keys", postgresql.ARRAY(sa.Text()), nullable=False),
         sa.CheckConstraint(
-            "cardinality(relevant_chunk_keys) > 0", name=op.f("ck_eval_query_has_relevant_keys")
+            "cardinality(relevant_chunk_keys) > 0 "
+            "AND array_to_string(relevant_chunk_keys, chr(10), '') !~ '(^|\\n)\\s*(\\n|$)'",
+            name=op.f("ck_eval_query_has_relevant_keys"),
         ),
         sa.ForeignKeyConstraint(
             ["eval_set_id"],
@@ -165,6 +167,7 @@ def upgrade() -> None:
             ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_eval_query")),
+        sa.UniqueConstraint("id", "eval_set_id", name=op.f("uq_eval_query_id_eval_set_id")),
         sa.UniqueConstraint(
             "eval_set_id", "position", name=op.f("uq_eval_query_eval_set_id_position")
         ),
@@ -210,12 +213,14 @@ def upgrade() -> None:
             ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_experiment")),
+        sa.UniqueConstraint("id", "eval_set_id", name=op.f("uq_experiment_id_eval_set_id")),
     )
     op.create_table(
         "experiment_query_result",
         sa.Column("experiment_id", sa.Uuid(), nullable=False),
         sa.Column("variant_label", sa.Text(), nullable=False),
         sa.Column("eval_query_id", sa.Uuid(), nullable=False),
+        sa.Column("eval_set_id", sa.Uuid(), nullable=False),
         sa.Column("recall_at_5", sa.Float(), nullable=False),
         sa.Column("recall_at_10", sa.Float(), nullable=False),
         sa.Column("mrr_at_10", sa.Float(), nullable=False),
@@ -227,15 +232,15 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint("latency_ms >= 0", name=op.f("ck_experiment_query_result_latency")),
         sa.ForeignKeyConstraint(
-            ["eval_query_id"],
-            ["eval_query.id"],
-            name=op.f("fk_experiment_query_result_eval_query_id"),
+            ["eval_query_id", "eval_set_id"],
+            ["eval_query.id", "eval_query.eval_set_id"],
+            name=op.f("fk_experiment_query_result_eval_query_id_eval_set_id"),
             ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
-            ["experiment_id"],
-            ["experiment.id"],
-            name=op.f("fk_experiment_query_result_experiment_id"),
+            ["experiment_id", "eval_set_id"],
+            ["experiment.id", "experiment.eval_set_id"],
+            name=op.f("fk_experiment_query_result_experiment_id_eval_set_id"),
             ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint(

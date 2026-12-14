@@ -83,8 +83,10 @@ flowchart LR
 Compose starts `db`, waits until it is healthy, runs `migrate`, and starts `api` only after the
 migration succeeded. `web` waits for a healthy `api`. No container runs as root.
 
-`GET /api/health` answers 200 when the database answers and the embedding model is loaded. Otherwise
-it answers 503 with the same body, which names the part that failed.
+`GET /api/health` answers 200 when the database is at the migration this code was built for and the
+embedding model passed a real inference at startup. Otherwise it answers 503. That response
+deliberately keeps the health body instead of the `{"error": ...}` format of every other failure,
+because the body names the part that failed.
 
 ## Embedding model
 
@@ -114,5 +116,7 @@ erDiagram
   percentiles.
 - `experiment_query_result` has the metrics and latency of every single query, from which the
   aggregates can be recomputed.
+- `experiment_query_result` refers to its experiment and its query together with their evaluation set,
+  so a result can only point at a query of the set that the experiment ran.
 - An evaluation set or query that an experiment has used cannot be deleted, so stored measurements
   keep their meaning.

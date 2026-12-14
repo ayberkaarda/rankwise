@@ -1,0 +1,1181 @@
+{
+  "version": 1,
+  "projects": [
+    {
+      "name": "tenacity",
+      "upstream": "https://github.com/jd/tenacity",
+      "commit": "72a0d432ffbd14ef7f5d8d41798a3c296db53cfd",
+      "license": "Apache-2.0",
+      "license_file": "tenacity/LICENSE",
+      "kept": "The library package. Dropped: tests, reStructuredText docs, release notes, the Tornado adapter, packaging and CI files.",
+      "files": [
+        {
+          "path": "tenacity/LICENSE",
+          "role": "license",
+          "language": null,
+          "bytes": 11357,
+          "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+        },
+        {
+          "path": "tenacity/tenacity/__init__.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 29653,
+          "sha256": "9c050f8f59801a5bfb5a1738dd75d4ee544f368481e068268571c266e2b96577"
+        },
+        {
+          "path": "tenacity/tenacity/_utils.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 4094,
+          "sha256": "6ecccb8012d314f5000d75a5a01a1e3257ab1a3d727a21b457e2c922fbe3e79e"
+        },
+        {
+          "path": "tenacity/tenacity/after.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 1516,
+          "sha256": "7ba2aec841d36f880c998f6f2030695db2f4d9bd0ec858273a7b3443a3b429fa"
+        },
+        {
+          "path": "tenacity/tenacity/asyncio/__init__.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 9234,
+          "sha256": "40cfb868e1a035bb3c0d890502585b9f0265cf1c3d07dc62b9cd7007c2fc93cf"
+        },
+        {
+          "path": "tenacity/tenacity/asyncio/retry.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 4835,
+          "sha256": "af1d7dc2e951639ad9981ca724b9e484a800d7546d0777edfc2787be6e27310a"
+        },
+        {
+          "path": "tenacity/tenacity/before.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 1354,
+          "sha256": "7db2c269be3697181f9ed6267a5b58052d58f615fd18a61e02972cbb3dbcc32e"
+        },
+        {
+          "path": "tenacity/tenacity/before_sleep.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 2190,
+          "sha256": "4679592140a66a2692b2e070ac0e9076c6cc6093effe073bada55497ac1e2f5f"
+        },
+        {
+          "path": "tenacity/tenacity/nap.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 1373,
+          "sha256": "3cf785c410dd6d4cbf5de5be03e8e9b2a61ef4bb7709c230afe4eff95629be6c"
+        },
+        {
+          "path": "tenacity/tenacity/retry.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 10442,
+          "sha256": "04b41b9a78df02c9143a0199ac5437656f680f42a644edde1b7bfad471925e77"
+        },
+        {
+          "path": "tenacity/tenacity/stop.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 4235,
+          "sha256": "bd4b852e18e886fc271da51760c39fe49ff4174f916f07f3565c280f4f2d2c71"
+        },
+        {
+          "path": "tenacity/tenacity/wait.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 11543,
+          "sha256": "fab8c53ae00dda64008a70c03654f22e059f3d697c3c8a6029513910fa7179fc"
+        }
+      ]
+    },
+    {
+      "name": "backoff-python",
+      "upstream": "https://github.com/litl/backoff",
+      "commit": "d82b23c42d7a7e2402903e71e7a7f03014a00076",
+      "license": "MIT",
+      "license_file": "backoff-python/LICENSE",
+      "kept": "The library package. Dropped: tests, reStructuredText README, changelog, packaging and CI files.",
+      "files": [
+        {
+          "path": "backoff-python/LICENSE",
+          "role": "license",
+          "language": null,
+          "bytes": 1077,
+          "sha256": "2a6b4d5f884d4d7a1bf04ea7df1944cf12b32e35a79a86d0a075a2d3f40fb9ac"
+        },
+        {
+          "path": "backoff-python/backoff/__init__.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 918,
+          "sha256": "8f9717e23095b89d13d2cddcb2fea625bb724db610f82ff7858fd0f1a3ede550"
+        },
+        {
+          "path": "backoff-python/backoff/_async.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 6775,
+          "sha256": "66faa67f1c50da8f948d05108a7d763a37387973976f8dd159241a3daa9b00b2"
+        },
+        {
+          "path": "backoff-python/backoff/_common.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 3478,
+          "sha256": "f2cdffe40247f2188777d191d8f74aaa269e136b1d114a327fa716f4e0a8d45f"
+        },
+        {
+          "path": "backoff-python/backoff/_decorator.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 9815,
+          "sha256": "baebc5f940745fd7bce2073f8f09fedc6c24990d5cd189a1439c0c16c03883d9"
+        },
+        {
+          "path": "backoff-python/backoff/_jitter.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 782,
+          "sha256": "2e32528698ebca4f6c5810968b3fb7517d43242c7aade6cd27905fde73cc9584"
+        },
+        {
+          "path": "backoff-python/backoff/_sync.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 4214,
+          "sha256": "0d3fe4b6e7cf3dbd27badf5608029ee5413bb1361197d7fddcf44f5fa8cff2ba"
+        },
+        {
+          "path": "backoff-python/backoff/_typing.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 1328,
+          "sha256": "46b279d24a9d78d66f4a6a0c8cda005293029b8e15f2aade0158066fe28c97e8"
+        },
+        {
+          "path": "backoff-python/backoff/_wait_gen.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 3241,
+          "sha256": "84e6c53de5c35ddcdcbcc864927c9ade7952298a0200c4f92c5a2da36e5e9ae2"
+        },
+        {
+          "path": "backoff-python/backoff/types.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 73,
+          "sha256": "e03186e8bb5ccf4c157d7ae4d1804e9e9fe83e97248b873404e9e8751860a2a8"
+        }
+      ]
+    },
+    {
+      "name": "pybreaker",
+      "upstream": "https://github.com/danielfm/pybreaker",
+      "commit": "2b0b965fcfc7705ca9a776c614ea6cb3ec3fe783",
+      "license": "BSD-3-Clause",
+      "license_file": "pybreaker/LICENSE",
+      "kept": "The single-module library. Dropped: tests, reStructuredText README, packaging and CI files.",
+      "files": [
+        {
+          "path": "pybreaker/LICENSE",
+          "role": "license",
+          "language": null,
+          "bytes": 1550,
+          "sha256": "bdcee8a75534a6c9e3dec6850c4321b494c5c2f8ad1d2149bbd5a29ca85319eb"
+        },
+        {
+          "path": "pybreaker/src/pybreaker/__init__.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 33552,
+          "sha256": "9258d49961a30f6b23cdbe3550e57a3998d8aaebcbebf1bdf5351714a6c80a68"
+        }
+      ]
+    },
+    {
+      "name": "aiolimiter",
+      "upstream": "https://github.com/mjpieters/aiolimiter",
+      "commit": "90c248c71f71e8a26bcfd0652651cea2581ac996",
+      "license": "MIT",
+      "license_file": "aiolimiter/LICENSE.txt",
+      "kept": "The library package and README. Dropped: tests, Sphinx site, changelog, packaging and CI files.",
+      "files": [
+        {
+          "path": "aiolimiter/LICENSE.txt",
+          "role": "license",
+          "language": null,
+          "bytes": 1072,
+          "sha256": "738bacef848b9e5890c0558c71fe86510289a00e0de77686fcd4b6f0b1731fee"
+        },
+        {
+          "path": "aiolimiter/README.md",
+          "role": "docs",
+          "language": "markdown",
+          "bytes": 4644,
+          "sha256": "2266cf6e9ebfe5e45510caf9522ef1a208d384c506ddd98c41dff18cc8217ef7"
+        },
+        {
+          "path": "aiolimiter/src/aiolimiter/__init__.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 276,
+          "sha256": "a5366875c8246dabf02493346fe664cb75d925ad1fedddd72502ea492fb390d6"
+        },
+        {
+          "path": "aiolimiter/src/aiolimiter/leakybucket.py",
+          "role": "source",
+          "language": "python",
+          "bytes": 7251,
+          "sha256": "0d4af6f696a5454cdfe0132432bc9bacc0a3a9f8411da95201637b6f88f0ebe6"
+        }
+      ]
+    },
+    {
+      "name": "cockatiel",
+      "upstream": "https://github.com/connor4312/cockatiel",
+      "commit": "4dc4ed470518460a76d1a38ec42619df16f5b08d",
+      "license": "MIT",
+      "license_file": "cockatiel/LICENSE",
+      "kept": "Library sources and readme. Dropped: *.test.ts and *.bench.ts files, changelog, compiler, lint and packaging configuration.",
+      "files": [
+        {
+          "path": "cockatiel/LICENSE",
+          "role": "license",
+          "language": null,
+          "bytes": 1068,
+          "sha256": "6ae51be712bd278ca37cd2204a6e836d71aacea5b7b8210d5a95c0e02a15dc35"
+        },
+        {
+          "path": "cockatiel/readme.md",
+          "role": "docs",
+          "language": "markdown",
+          "bytes": 40518,
+          "sha256": "41ea6f6f120d3edbb2b53de1a3afff9ae2ca79dcc7a3eb49e2de9039d4460c79"
+        },
+        {
+          "path": "cockatiel/src/BulkheadPolicy.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 2928,
+          "sha256": "c9722a6bef61906781d4af2eed32925b5b26aebe934b6ba8724193d2f4701705"
+        },
+        {
+          "path": "cockatiel/src/CircuitBreakerPolicy.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 14288,
+          "sha256": "3393db28b29bc60466c623d8f6282cf8815a184f1324c4b65aa2776a3cc65161"
+        },
+        {
+          "path": "cockatiel/src/FallbackPolicy.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 1070,
+          "sha256": "20efebed524264938ce4cffdf23af389a78df017bac20de334d3789e590767ef"
+        },
+        {
+          "path": "cockatiel/src/NoopPolicy.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 726,
+          "sha256": "feb861ec8ebd8d2b8dc41e58a945ea411efe94130095da118b12bfeb52b48b2e"
+        },
+        {
+          "path": "cockatiel/src/Policy.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 15655,
+          "sha256": "81780c6f61bcc9cb1729b3808c7dbbd53ebed5bac661178d731a74d834c1d5a9"
+        },
+        {
+          "path": "cockatiel/src/RetryPolicy.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 4684,
+          "sha256": "ac9c9d865c591214121aa42648eb144e8efb6ffdbd8b4402ef3e4abfb9a48847"
+        },
+        {
+          "path": "cockatiel/src/TimeoutPolicy.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 3595,
+          "sha256": "e05cf83d08ccdac1ac1e9131dc650551fbd1243b7bc4d4951db72d72dd299a6c"
+        },
+        {
+          "path": "cockatiel/src/backoff/Backoff.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 625,
+          "sha256": "4fefc0fee8733bb3802e57dc0186972876503e295a4d03378d685b125f4dfe0c"
+        },
+        {
+          "path": "cockatiel/src/backoff/ConstantBackoff.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 448,
+          "sha256": "d5fd310cfe6480747ee48748cf192298e64eefe2874dd8a4e8bb5c08a3e4d1ff"
+        },
+        {
+          "path": "cockatiel/src/backoff/DelegateBackoff.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 957,
+          "sha256": "31497851d3bf9431c0f983f398bbba11f15ea2a3690da53b4263e29bf8aa9752"
+        },
+        {
+          "path": "cockatiel/src/backoff/ExponentialBackoff.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 1866,
+          "sha256": "df0d7f60bcc5870051bef431d315c30a2c9bd7200fb7d94d5b0db62fc27aebf3"
+        },
+        {
+          "path": "cockatiel/src/backoff/ExponentialBackoffGenerators.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 2313,
+          "sha256": "16e6be8ee81339313bb5a4bbc907ea9c05fee031928d52c58c7869448bc522cb"
+        },
+        {
+          "path": "cockatiel/src/backoff/IterableBackoff.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 596,
+          "sha256": "ece8b62745a6a9b43530b46334268cdd352ba7f302ade5555d79f0390ae1cdb1"
+        },
+        {
+          "path": "cockatiel/src/breaker/Breaker.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 635,
+          "sha256": "4367fe46efca8aa418fc8cf306a18f7e481e50bc4e6d97495947e591b7fb6ce9"
+        },
+        {
+          "path": "cockatiel/src/breaker/ConsecutiveBreaker.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 491,
+          "sha256": "d214ae55300ff3f7b3c51ce7011688b2bbb87796acf6b6be87daa8fb74511c60"
+        },
+        {
+          "path": "cockatiel/src/breaker/CountBreaker.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 3674,
+          "sha256": "c12c57ea5b5514ae2532d34fad96662a9c741c2b4a753c443631e576bb60d1c6"
+        },
+        {
+          "path": "cockatiel/src/breaker/SamplingBreaker.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 4587,
+          "sha256": "647e5dceb3e74216360d5aab802a1193d602d78320923c805e2deaf0e606b777"
+        },
+        {
+          "path": "cockatiel/src/common/Event.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 5845,
+          "sha256": "d95f9b05ee20bf87588f9572addbeff76272570268c79efcf4ac6c3ecd6a33db"
+        },
+        {
+          "path": "cockatiel/src/common/Executor.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 2222,
+          "sha256": "a17ba1450be185aa007bd1ad2218e5396bd83c9ac59cafe8ab7d225e9a4924b3"
+        },
+        {
+          "path": "cockatiel/src/common/abort.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 860,
+          "sha256": "77f7388181d106a6df6a3209217d7c44464be0d367990ffbaa25fddbdbb89c62"
+        },
+        {
+          "path": "cockatiel/src/common/defer.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 332,
+          "sha256": "17c20ecf6cdd463e3e48a2002b6ed87a75a4becd23f36514fc89694679caaf5c"
+        },
+        {
+          "path": "cockatiel/src/errors/BrokenCircuitError.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 321,
+          "sha256": "5062fda7f24b25067109a4cf8d6722ec44a0a9dcd4b91079035c0064f2873c05"
+        },
+        {
+          "path": "cockatiel/src/errors/BulkheadRejectedError.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 287,
+          "sha256": "279081f62f39768bfee2a256bd992d6f28c17e4ae7c09067c731cec1310e6124"
+        },
+        {
+          "path": "cockatiel/src/errors/Errors.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 1254,
+          "sha256": "fa194cfb549d5bbbd8d167f0f98b115fe38b6a280fe7ea70f763a5b9ebc60054"
+        },
+        {
+          "path": "cockatiel/src/errors/HydratingCircuitError.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 327,
+          "sha256": "332d66b07d7faae019b5bf53ee87f0e91f770f89fa08751bc9077bec3875ffc5"
+        },
+        {
+          "path": "cockatiel/src/errors/IsolatedCircuitError.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 385,
+          "sha256": "edd1293b599565fb7f6e3d2151b176dc687b22a5aa8e6a403c2bfdf9e056f344"
+        },
+        {
+          "path": "cockatiel/src/errors/TaskCancelledError.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 243,
+          "sha256": "e4aedba1ef26971da8b23002d5ece1ec855244c46948bb726ca7766895150695"
+        },
+        {
+          "path": "cockatiel/src/index.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 431,
+          "sha256": "2a82a9cd30d65ad0a650fe43df30f9b1a2396cf139a085a5fc560dc75c312468"
+        }
+      ]
+    },
+    {
+      "name": "exponential-backoff",
+      "upstream": "https://github.com/coveooss/exponential-backoff",
+      "commit": "5622170828bd91dc149585bfa3d82c8972a75ac5",
+      "license": "Apache-2.0",
+      "license_file": "exponential-backoff/LICENSE",
+      "kept": "Library sources, README and migration guide. Dropped: *.spec.ts files, packaging, compiler and CI configuration.",
+      "files": [
+        {
+          "path": "exponential-backoff/LICENSE",
+          "role": "license",
+          "language": null,
+          "bytes": 11351,
+          "sha256": "f5afc95c69e116ea6b1755f91a8763f53eadb78b4f1582a08d2d18586a03a117"
+        },
+        {
+          "path": "exponential-backoff/README.md",
+          "role": "docs",
+          "language": "markdown",
+          "bytes": 2414,
+          "sha256": "c2f7eaa92a77f2d135b9c06a158038a38f4649c9d27dec15012aa4afd8e1b35a"
+        },
+        {
+          "path": "exponential-backoff/doc/migration-guide.md",
+          "role": "docs",
+          "language": "markdown",
+          "bytes": 523,
+          "sha256": "9e0aaaf16858e9448bd34a4a18ccfda9dabed0d426b86f9e5cdc3dc6c02e396e"
+        },
+        {
+          "path": "exponential-backoff/src/backoff.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 1508,
+          "sha256": "2d5a38e4d7c210b2637d51f8ad99fd1747fbf8b8fb071b213f04e4e0100e3f6b"
+        },
+        {
+          "path": "exponential-backoff/src/delay/always/always.delay.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 81,
+          "sha256": "65f39b8526efabcb5ae157b368af8c1666ec170b9a3f64257dbcf5d3d5ecf481"
+        },
+        {
+          "path": "exponential-backoff/src/delay/delay.base.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 911,
+          "sha256": "56e08680fc52a27b8b5bdbb6d49076c59ce34ad94e5be4dc1d0fa718852f504d"
+        },
+        {
+          "path": "exponential-backoff/src/delay/delay.factory.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 570,
+          "sha256": "e58763d07d0ed96710f87ab3305b1070c2c041806780006530a251174451f2c5"
+        },
+        {
+          "path": "exponential-backoff/src/delay/delay.interface.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 108,
+          "sha256": "5152c5928c6584a633a0fc8e9e6ae42eac83f2b49d473a7ea0a648209447ce08"
+        },
+        {
+          "path": "exponential-backoff/src/delay/skip-first/skip-first.delay.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 337,
+          "sha256": "4d16dfcb0a9e51018ec49e111f2d6b9600bbdb57fae70db7783d9200131a3129"
+        },
+        {
+          "path": "exponential-backoff/src/jitter/full/full.jitter.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 132,
+          "sha256": "5ff4e63210c13797670e8af377b42d556c75f57120717216f0422593cb9c4b67"
+        },
+        {
+          "path": "exponential-backoff/src/jitter/jitter.factory.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 384,
+          "sha256": "7fd912a3b91f2b86e34ca18611ad7afdb6fa217a9a27a2ac7ba873d5f8a0f898"
+        },
+        {
+          "path": "exponential-backoff/src/jitter/no/no.jitter.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 61,
+          "sha256": "d636343de584c61bbc4ceaa6e8892078c7c893f252b3e60768dc8efadcd1b008"
+        },
+        {
+          "path": "exponential-backoff/src/options.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 2460,
+          "sha256": "17fc30c3f10c028b3b876fadc88d10c5a2ece1da71b5156068606b722c548974"
+        }
+      ]
+    },
+    {
+      "name": "node-rate-limiter",
+      "upstream": "https://github.com/jhurliman/node-rate-limiter",
+      "commit": "f1426d3320c17eaac7b377d289e85369b1adfdf0",
+      "license": "MIT",
+      "license_file": "node-rate-limiter/LICENSE.txt",
+      "kept": "Library sources and README. Dropped: *.test.ts files, changelog, packaging, compiler and CI configuration.",
+      "files": [
+        {
+          "path": "node-rate-limiter/LICENSE.txt",
+          "role": "license",
+          "language": null,
+          "bytes": 1065,
+          "sha256": "1840b1a73717ae8974069aca062a68db28b27a0ec09498def5e8089dc8669473"
+        },
+        {
+          "path": "node-rate-limiter/README.md",
+          "role": "docs",
+          "language": "markdown",
+          "bytes": 9626,
+          "sha256": "c2f56bf7abbbb3c0c6fe3469b4c467b2c25c9291f3e83761c301c64604600b3c"
+        },
+        {
+          "path": "node-rate-limiter/src/RateLimiter.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 5159,
+          "sha256": "38f74f5e58d04bce11dfce893c4a22e2b0273202fb8705e6ac25763bfbc55371"
+        },
+        {
+          "path": "node-rate-limiter/src/RequestQueue.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 473,
+          "sha256": "2289a81180e6b25e7201cd3581492a5b714817d665732233269ecfb57544cf03"
+        },
+        {
+          "path": "node-rate-limiter/src/TokenBucket.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 6675,
+          "sha256": "1577e60e2dac8908fdfd97a39dceba2972a79d67ea96087f330bc8eafa5dae72"
+        },
+        {
+          "path": "node-rate-limiter/src/clock.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 462,
+          "sha256": "7891ec0c99a50f524d02ee96067314e8733d2499223a08e972136dfb9cfbb09d"
+        },
+        {
+          "path": "node-rate-limiter/src/index.ts",
+          "role": "source",
+          "language": "typescript",
+          "bytes": 155,
+          "sha256": "90a09a77925d10070c9dfc731e42ed0604f7c0784ee255207dce059f87d37d16"
+        }
+      ]
+    },
+    {
+      "name": "backoff-go",
+      "upstream": "https://github.com/cenkalti/backoff",
+      "commit": "ce2ae81589e4316be0722e20928b2f9a6d28335a",
+      "license": "MIT",
+      "license_file": "backoff-go/LICENSE",
+      "kept": "Library sources and README. Dropped: tests, changelog, module and CI files.",
+      "files": [
+        {
+          "path": "backoff-go/LICENSE",
+          "role": "license",
+          "language": null,
+          "bytes": 1077,
+          "sha256": "5c0476add4c38b55d0ed5ac11b85e00c38f26e1caee20dfe3ab58190103d1fbc"
+        },
+        {
+          "path": "backoff-go/README.md",
+          "role": "docs",
+          "language": "markdown",
+          "bytes": 4308,
+          "sha256": "b5f1876650525d1719d89fd6cdafb887b4b23211766ee2bad12d43cf557dd974"
+        },
+        {
+          "path": "backoff-go/backoff.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 2388,
+          "sha256": "16efab95531fc982cec784064225bc1e32fc9db1a4a1f66ebf034fb39ef0af5b"
+        },
+        {
+          "path": "backoff-go/error.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 5455,
+          "sha256": "0e342c992a392450e15bc61c3cea7ef0b8491e48ba15d020a44b2203688f8f92"
+        },
+        {
+          "path": "backoff-go/exponential.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 4405,
+          "sha256": "ec857c1701f07b5d5c03fd7249e8e0931c2f5104eacb128eb96843c73a0cd644"
+        },
+        {
+          "path": "backoff-go/retry.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 7895,
+          "sha256": "8d99b1338b7a3176c4c56e417ca65e7e88b20acf512205bfa7b0975c018fd93d"
+        },
+        {
+          "path": "backoff-go/ticker.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 2030,
+          "sha256": "02f8c98049f13b59610069033ae35aea6c43b9e1f0252f244828a0106e388aed"
+        },
+        {
+          "path": "backoff-go/timer.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 750,
+          "sha256": "d121c20c6dade0ee22e12b2a818389396e88b9efb05c844706cd933a8fec95d3"
+        }
+      ]
+    },
+    {
+      "name": "go-retry",
+      "upstream": "https://github.com/sethvargo/go-retry",
+      "commit": "b471b87518d7cd8741b767f737b1d1b12d4817c5",
+      "license": "Apache-2.0",
+      "license_file": "go-retry/LICENSE",
+      "kept": "Library sources and README. Dropped: tests, benchmarks, module and CI files.",
+      "files": [
+        {
+          "path": "go-retry/LICENSE",
+          "role": "license",
+          "language": null,
+          "bytes": 11358,
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "path": "go-retry/README.md",
+          "role": "docs",
+          "language": "markdown",
+          "bytes": 7234,
+          "sha256": "a57ad45243cab0ab8b2f931fab3edc8b16ad1955d77e576468da8aebd20b809e"
+        },
+        {
+          "path": "go-retry/backoff.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 3375,
+          "sha256": "67ca4dc1f9d1c1df9720fe33d699081d6511c3b6fb24b0d885d24ae0db9ded30"
+        },
+        {
+          "path": "go-retry/backoff_constant.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 623,
+          "sha256": "a32a687dc10aaa6510a97387978f31433b951e71ae0007f5384db99bc2ab15b2"
+        },
+        {
+          "path": "go-retry/backoff_exponential.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 859,
+          "sha256": "7206a9722bb6dfd1612839582f3da14eb41cfa1516eb93d7a466bab14827c51f"
+        },
+        {
+          "path": "go-retry/backoff_fibonacci.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 2369,
+          "sha256": "8833d436d2a5abcde142253f744ec23ef8b87327261ede380347af9d3cd94466"
+        },
+        {
+          "path": "go-retry/retry.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 2629,
+          "sha256": "9f0033b9145535cc8fd960061fd2384dbd4736e1ba2b98b9d3e5dbc598d6a8dd"
+        }
+      ]
+    },
+    {
+      "name": "gobreaker",
+      "upstream": "https://github.com/sony/gobreaker",
+      "commit": "fed8e9eb35f9cd3e5c2a67842c924346c3e1fbdd",
+      "license": "MIT",
+      "license_file": "gobreaker/LICENSE",
+      "kept": "Version 2 sources. Dropped: README (it repeats the doc comments on Settings), the superseded v1 sources, tests, examples, the Redis store, module and CI files.",
+      "files": [
+        {
+          "path": "gobreaker/LICENSE",
+          "role": "license",
+          "language": null,
+          "bytes": 1079,
+          "sha256": "bf90fa34643c84cc710affe629ae194c5fdf1392c3f1496406c68bece41e6160"
+        },
+        {
+          "path": "gobreaker/v2/counter.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 4494,
+          "sha256": "daa76f03242bcff3504e6af08ab31d370ddbc8a179c769657f46082733439776"
+        },
+        {
+          "path": "gobreaker/v2/distributed_gobreaker.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 5078,
+          "sha256": "1a296729f56db1a5ce8920284b8ab432a307f674d2d7405acdc1cced71815beb"
+        },
+        {
+          "path": "gobreaker/v2/gobreaker.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 9579,
+          "sha256": "7770f5ef974e5d566e7b804c9e195f22468b90328d1d3ff4a6d7768256418074"
+        },
+        {
+          "path": "gobreaker/v2/twostep_gobreaker.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 1520,
+          "sha256": "f0eb79ef3b4191bd2f639870d08b8763d6f9ca122291540a5287a32243644f9d"
+        }
+      ]
+    },
+    {
+      "name": "uber-ratelimit",
+      "upstream": "https://github.com/uber-go/ratelimit",
+      "commit": "3e5300c8868057cbf05a2818400bc45e75eaab6e",
+      "license": "MIT",
+      "license_file": "uber-ratelimit/LICENSE",
+      "kept": "Public API, the default limiter and the mutex-based limiter. Dropped: README, the older pointer-based atomic limiter, tests, changelog, tooling, module and CI files.",
+      "files": [
+        {
+          "path": "uber-ratelimit/LICENSE",
+          "role": "license",
+          "language": null,
+          "bytes": 1089,
+          "sha256": "ecb407f12ad2244d9ebfd5d0ce448eb5bed603fcc810743a82c1dc0b71325f88"
+        },
+        {
+          "path": "uber-ratelimit/limiter_atomic_int64.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 3636,
+          "sha256": "8e1e9815cca1a100c1ced0cdb3c0716d2821bce48fe09832ee22f6bcf1f7c899"
+        },
+        {
+          "path": "uber-ratelimit/limiter_mutexbased.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 2838,
+          "sha256": "0ca612dbe47d201d3825be72fb6589495eaa68dd995928e498b9fa9028cc0d4c"
+        },
+        {
+          "path": "uber-ratelimit/ratelimit.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 3784,
+          "sha256": "81af6dc299796dd202964277916223e9843c85cc78538c3e59cb7f389c57504f"
+        }
+      ]
+    },
+    {
+      "name": "x-time-rate",
+      "upstream": "https://github.com/golang/time",
+      "commit": "fb013b3d305a26f5ef5350a6eaffc7c87a200383",
+      "license": "BSD-3-Clause",
+      "license_file": "x-time-rate/LICENSE",
+      "kept": "The rate package. Dropped: tests, module and repository housekeeping files.",
+      "files": [
+        {
+          "path": "x-time-rate/LICENSE",
+          "role": "license",
+          "language": null,
+          "bytes": 1453,
+          "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+        },
+        {
+          "path": "x-time-rate/rate/rate.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 12635,
+          "sha256": "91e9f16a4b3b71c524d64b6125f1a8059f2fd1f1f0b7046c0708df0322d29330"
+        },
+        {
+          "path": "x-time-rate/rate/sometimes.go",
+          "role": "source",
+          "language": "go",
+          "bytes": 2288,
+          "sha256": "d7997e8fe5137a3b00a427ba081cefe396bd8958f496e4594a22157204a65e11"
+        }
+      ]
+    },
+    {
+      "name": "failsafe",
+      "upstream": "https://github.com/failsafe-lib/failsafe",
+      "commit": "ed3f92739669769274cf5c9567fd422929c20ad2",
+      "license": "Apache-2.0",
+      "license_file": "failsafe/LICENSE",
+      "kept": "README plus the retry, circuit breaker, rate limiter, bulkhead and timeout parts of the core module. Dropped: tests, other modules, the execution engine and event plumbing, most plain configuration holders, changelog, Maven and CI files.",
+      "files": [
+        {
+          "path": "failsafe/LICENSE",
+          "role": "license",
+          "language": null,
+          "bytes": 10173,
+          "sha256": "0cec06e0e55fbc3dc5cee4fca9b607f66cb8f4e4dbcf3b3c013594dd156732e9"
+        },
+        {
+          "path": "failsafe/README.md",
+          "role": "docs",
+          "language": "markdown",
+          "bytes": 1806,
+          "sha256": "f4206963f2ac0ceb170680b51b1164db3deb897d14bcb50faecb51a9a85fd4fb"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/Bulkhead.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 4616,
+          "sha256": "20ca0d0e48968cd108a574902fe0424ef04967885473a642563fc6bb51a47c9d"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/BulkheadBuilder.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 2070,
+          "sha256": "4f62944dd528c82965add1c0f91a2e6ac9f38bb41520adf8a63b9c4166014c96"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/CircuitBreaker.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 9080,
+          "sha256": "a8456e52bb6caba3ed85e78c31328db06f425e1036e5cd39e607128abdf2d403"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/CircuitBreakerBuilder.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 15497,
+          "sha256": "fd81a241e0882f3427e6f2248a572cad54a74b591a3fa09515df54eeea9c0a1d"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/DelayablePolicyBuilder.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 5920,
+          "sha256": "8134ec4461f06e017acb194f292559890b78634ee1cdd3a6e191777bbafc7c27"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/RateLimiter.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 13912,
+          "sha256": "25a1ddcfff320fdd0f8f441b1697eb29cd23b46dc202bbf58c00cd51db6c4530"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/RateLimiterBuilder.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 2339,
+          "sha256": "17668b67dd787ae5dc3768a05620f0fb66cce11d253cfc0433e82145004f8f49"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/RateLimiterConfig.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 2808,
+          "sha256": "a79b1ffea275dfc5c3268c89abe240e4435084a3fbd83f3b1aa1beb1803ca9ed"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/RetryPolicy.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 1914,
+          "sha256": "8dcf01acbfeccdfb3b8f515ecc414bbca8df4e7c9b2995eb615c4a3f241037d2"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/RetryPolicyBuilder.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 23389,
+          "sha256": "11e40408036244c25f6b1c6d0f9898adccb93046f5454e018d261aeb772c281e"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/RetryPolicyConfig.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 7976,
+          "sha256": "a9d3e469c1489df3c0d952982caa8bd6747c8bc97e096bc2190abf0c668f501a"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/Timeout.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 3786,
+          "sha256": "a0c0b90e41ca8e34c235b415a39ba11af0b861465f23e77bde8b87baef8bcce8"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/BulkheadExecutor.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 3427,
+          "sha256": "aa94dff91b97de1993b1c626595ef2c223d48fdff1945d01a5ac882a80dc744b"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/BulkheadImpl.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 3164,
+          "sha256": "75d85724c8f0b40280bfcf2e70c52f084c53e5c2190fd38deb3a422c6c1be6c8"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/BurstyRateLimiterStats.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 3341,
+          "sha256": "125c6d49e7b6c777605664061a4757477282ff9dd1d0f187e970aa00c25d8322"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/CircuitBreakerExecutor.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 1792,
+          "sha256": "f84006253672929c352cfec7a2aa7bbacb426bd87783377b62b67d04526879bf"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/CircuitBreakerImpl.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 5327,
+          "sha256": "0511b6541a9eb53822e738f5635cd9d709babe24274e124151110dd6d4126e98"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/CircuitState.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 1858,
+          "sha256": "0bf09dd154279370aa2c661f009ae133d935734382f49ac0744c210dc0895eec"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/CircuitStats.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 1742,
+          "sha256": "b44b7133cd1db3fb56d438b88273f5c832b3c2b0cbbec60eaef18dc08a732966"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/ClosedState.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 2303,
+          "sha256": "ef274bcf7e9cf05a9ac61b5067b11b2383580d62bbc37884c817bb1334c6c52a"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/CountingCircuitStats.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 3982,
+          "sha256": "06c28517f9acd341e16a59eb69db161a8cda3474f19663488b618291de58d3ea"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/HalfOpenState.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 3899,
+          "sha256": "8ae089f43bcc477d1a16ba1c33165115634cd15e1ca3a82568641489a48bba2d"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/OpenState.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 1519,
+          "sha256": "4ccd85d452d6ca757247d0f732005bc6d9b9cc1b739ca4189e898f14385a48d8"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/RateLimiterExecutor.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 2999,
+          "sha256": "af783b4219aa3b99788c0a9fbf5da923074ac13f70b15e0b79326297b50a40d8"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/RateLimiterImpl.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 3015,
+          "sha256": "3a6823edb141179a7e4fe2dfe693d6e5f09eac1b98c80d091bb0f439089c53c3"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/RateLimiterStats.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 2010,
+          "sha256": "dc5c7b9b196fae2ef90665290cd8a3b3997700f9ae7011974fee009d0bda78d5"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/RetryPolicyExecutor.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 12262,
+          "sha256": "afc3b403baff6a29962fd6a56b8bf5043f8c156384c949c69096ce331ee98a7a"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/RetryPolicyImpl.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 2281,
+          "sha256": "815964d452bb4a1cad1736ea0f364df15a3ad9aeae33f2dbe4e625b4b2c7ad1b"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/SmoothRateLimiterStats.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 2544,
+          "sha256": "b2da851b26ba04f87e0d28a9e62bb37a55cf95747ad6cd5a50f6a20402b9d6f6"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/TimedCircuitStats.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 6783,
+          "sha256": "df2f4d0171245bb210f91409ce4f76765dbc4e5f856d8baebf5cfefb860b70fb"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/TimeoutExecutor.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 7319,
+          "sha256": "888b6ce6e3791341b27d8670e5d7465b1b34b06febdcc5deff41ea770b7f6ccf"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/TimeoutImpl.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 906,
+          "sha256": "962162c496e55bdac9eb3b5105af482c7347a5f8c5ef6a8ca848cb40714566ec"
+        },
+        {
+          "path": "failsafe/core/src/main/java/dev/failsafe/internal/util/RandomDelay.java",
+          "role": "source",
+          "language": "java",
+          "bytes": 1318,
+          "sha256": "48ddcc007bfb53f096cb568d64c8e65f4b481c3b087bb0583855686af3bfbc1b"
+        }
+      ]
+    },
+    {
+      "name": "polly-docs",
+      "upstream": "https://github.com/App-vNext/Polly",
+      "commit": "c1ef2cfe03998ea6f62747e02d60b1337f2046aa",
+      "license": "BSD-3-Clause",
+      "license_file": "polly-docs/LICENSE",
+      "kept": "The Markdown guide to each resilience strategy, kept as prose documentation. Dropped: all C# sources and samples, the other documentation sections, images, build and repository configuration. Image links and relative links to dropped pages therefore do not resolve.",
+      "files": [
+        {
+          "path": "polly-docs/LICENSE",
+          "role": "license",
+          "language": null,
+          "bytes": 1501,
+          "sha256": "1a99e4b057fa759e4c45c45d4e2f6c3051b460723067143c70fe3ba5621d2b63"
+        },
+        {
+          "path": "polly-docs/docs/strategies/circuit-breaker.md",
+          "role": "docs",
+          "language": "markdown",
+          "bytes": 28412,
+          "sha256": "2c900e6e622560bfc4deed1eee7129c5a4d2096ce69604d3b2ef87406e4efebc"
+        },
+        {
+          "path": "polly-docs/docs/strategies/fallback.md",
+          "role": "docs",
+          "language": "markdown",
+          "bytes": 14286,
+          "sha256": "eaa925bc78b778bd1a582288b71534973e76c452fa24cb36275439e9f9e5f8f8"
+        },
+        {
+          "path": "polly-docs/docs/strategies/hedging.md",
+          "role": "docs",
+          "language": "markdown",
+          "bytes": 27356,
+          "sha256": "d2228055ae3662c7666ad5de5e3eafbc12e30b76ab64e2f90d89a1f8dd5f3f2a"
+        },
+        {
+          "path": "polly-docs/docs/strategies/index.md",
+          "role": "docs",
+          "language": "markdown",
+          "bytes": 7901,
+          "sha256": "43475108d70d6d331f2dc0875009c864fae04ba162ea0eec712bda0b054dc477"
+        },
+        {
+          "path": "polly-docs/docs/strategies/rate-limiter.md",
+          "role": "docs",
+          "language": "markdown",
+          "bytes": 14872,
+          "sha256": "c26456a650cbc8627c06b8f6ebb880e283dec500ab175b297df594b00780cbb7"
+        },
+        {
+          "path": "polly-docs/docs/strategies/retry.md",
+          "role": "docs",
+          "language": "markdown",
+          "bytes": 30430,
+          "sha256": "e551e00f1f9594edf1561d6f201c1b4b3f1c1499ed14dc6169f6b41ae2fb70d7"
+        },
+        {
+          "path": "polly-docs/docs/strategies/timeout.md",
+          "role": "docs",
+          "language": "markdown",
+          "bytes": 10312,
+          "sha256": "74ae6de03cb3eea354ba247268692b97c4b42664f637549ade236730e2ac8272"
+        }
+      ]
+    }
+  ]
+}
