@@ -109,6 +109,32 @@ def test_refused_addresses(raw: str) -> None:
         ("::ffff:10.0.0.1", False),
         ("64:ff9b::7f00:1", False),
         ("2002:7f00:1::", False),
+        # A public address stays refused inside a wrapper that some routers would unwrap.
+        ("2002:8c52:7904::1", False),
+        ("2001:0:4136:e378:8000:63bf:3fff:fdd2", False),
+        ("::ffff:140.82.121.4", False),
+        ("::140.82.121.4", False),
+        ("64:ff9b::a00:1", False),
+        ("64:ff9b::6440:1", False),
+        ("64:ff9b::a9fe:a9fe", False),
+        ("64:ff9b::c058:6301", False),
+        ("64:ff9b:1::8c52:7904", False),
+        ("192.88.99.1", False),
+        ("fec0::1", False),
+        ("feff::1", False),
+        ("fe80::1%1", False),
+        ("ff0e::1", False),
+        ("239.255.255.250", False),
+        ("233.252.0.1", False),
+        ("100.127.255.255", False),
+        ("198.18.0.1", False),
+        ("240.0.0.1", False),
+        ("192.0.2.1", False),
+        ("2001:db8::1", False),
+        ("3fff::1", False),
+        ("100::1", False),
+        ("5f00::1", False),
+        ("4000::1", False),
     ],
 )
 def test_public_addresses(address: str, public: bool) -> None:
@@ -123,10 +149,11 @@ def _resolve_to(monkeypatch: pytest.MonkeyPatch, *addresses: str) -> None:
 
 
 def test_one_private_address_refuses_the_host(monkeypatch: pytest.MonkeyPatch) -> None:
-    _resolve_to(monkeypatch, "140.82.121.4", "10.0.0.1")
+    for private in ("10.0.0.1", "fec0::1", "64:ff9b::a00:1"):
+        _resolve_to(monkeypatch, "140.82.121.4", "2606:50c0:8000::153", private)
 
-    with pytest.raises(IngestError, match="not a public address"):
-        resolve_public_addresses("example.com", 443)
+        with pytest.raises(IngestError, match="not a public address"):
+            resolve_public_addresses("example.com", 443)
 
 
 def test_resolved_addresses_are_returned_once(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -14,6 +14,9 @@ class GitRepository:
         self.git("init", "--quiet", "--initial-branch=main")
 
     def git(self, *arguments: str, stdin: bytes = b"") -> str:
+        return self.git_bytes(*arguments, stdin=stdin).decode().strip()
+
+    def git_bytes(self, *arguments: str, stdin: bytes = b"") -> bytes:
         identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
         isolated = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
         result = subprocess.run(  # noqa: S603
@@ -24,7 +27,7 @@ class GitRepository:
             capture_output=True,
             check=True,
         )
-        return result.stdout.decode().strip()
+        return result.stdout
 
     def add(self, path: str, content: bytes, mode: str = "100644") -> None:
         """Stage an entry without a file, so links work on every operating system."""

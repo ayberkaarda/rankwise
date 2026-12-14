@@ -1,3 +1,5 @@
+import os
+import sys
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -8,6 +10,7 @@ from rankwise.ingest import git
 from rankwise.ingest.errors import IngestError
 from rankwise.ingest.git import FetchLimits, GitFetcher, Remote, SourceFile
 from tests.support.git_repository import GitRepository
+from tests.support.git_server import git_server, plain_http, second_origin
 
 LIMITS = FetchLimits(
     timeout_seconds=60,
@@ -18,6 +21,10 @@ LIMITS = FetchLimits(
 )
 URI = "https://example.com/owner/repo"
 
+linux_only = pytest.mark.skipif(
+    sys.platform != "linux", reason="resource limits are set on Linux only"
+)
+
 
 @pytest.fixture
 def repository(tmp_path: Path) -> GitRepository:
@@ -26,6 +33,13 @@ def repository(tmp_path: Path) -> GitRepository:
 
 def _read(repository: GitRepository, limits: FetchLimits = LIMITS) -> tuple[str, list[SourceFile]]:
     with GitFetcher(limits, repository.resolve).open(URI, threading.Event()) as remote:
+        sha = remote.resolve_head()
+        remote.fetch(sha)
+        return sha, remote.read_files(sha)
+
+
+def _read_from(url: str, limits: FetchLimits = LIMITS) -> tuple[str, list[SourceFile]]:
+    with GitFetcher(limits, lambda _uri: plain_http(url)).open(URI, threading.Event()) as remote:
         sha = remote.resolve_head()
         remote.fetch(sha)
         return sha, remote.read_files(sha)
@@ -156,3 +170,79 @@ def test_the_connection_is_pinned_to_the_checked_addresses(
     assert remote == Remote(
         "https://example.com/a/b", "https", {"http.curloptResolve": "example.com:443:1.2.3.4,::5"}
     )
+
+
+def test_plain_server_is_read(repository: GitRepository) -> None:
+    """The control for the tests below: the server works when it behaves."""
+    sha = repository.commit({"a.md": b"a"})
+
+    with git_server(repository) as url:
+        found, files = _read_from(url)
+
+    assert (found, files) == (sha, [SourceFile("a.md", b"a")])
+
+
+def test_server_cannot_send_git_to_another_origin(repository: GitRepository) -> None:
+    """Git follows a packfile URI even if it did not ask for one, so configuration cannot help."""
+    repository.commit({"a.md": b"a"})
+    visits: list[str] = []
+
+    with (
+        second_origin(visits) as other,
+        git_server(repository, pack_uri=f"{other}/stolen.pack") as url,
+        pytest.raises(IngestError, match="could not be downloaded"),
+    ):
+        _read_from(url)
+
+    assert visits == []
+
+
+def test_long_error_output_is_not_kept(
+    repository: GitRepository, caplog: pytest.LogCaptureFixture
+) -> None:
+    repository.commit({"a.md": b"a"})
+
+    with (
+        git_server(repository, messages=b"flood\n" * 1_000_000, broken=True) as url,
+        pytest.raises(IngestError, match="could not be downloaded"),
+    ):
+        _read_from(url)
+
+    # The reason is at the end, after everything the server had to say.
+    assert "fatal" in caplog.text
+    assert len(caplog.text) < 5000
+
+
+@linux_only
+def test_too_large_a_file_is_stopped_by_the_system(
+    repository: GitRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The watchdog looks at intervals, in which a fast server can send a lot."""
+    monkeypatch.setattr(git, "_WATCH_INTERVAL_SECONDS", 60)
+    repository.commit({"a.txt": os.urandom(3_000_000)})
+
+    with git_server(repository) as url, pytest.raises(IngestError, match="too large"):
+        _read_from(url, replace(LIMITS, max_download_bytes=1_000_000))
+
+
+@pytest.fixture
+def probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Replaces Git by a script and returns what it prints."""
+    program = tmp_path / "bin" / "git"
+    program.parent.mkdir()
+    program.write_text("#!/bin/sh\nulimit -v\nulimit -f\nreadlink /proc/self/fd/2\n")
+    program.chmod(0o700)
+    monkeypatch.setenv("PATH", f"{program.parent}:{os.environ['PATH']}")
+    remote = git.RemoteRepository(
+        Remote("file:///x", "file", {}), LIMITS, tmp_path, threading.Event()
+    )
+    return remote._run("anything").decode()
+
+
+@linux_only
+def test_git_has_limited_memory_file_size_and_error_output(probe: str) -> None:
+    memory_kib, file_blocks, errors = probe.split()
+
+    assert int(memory_kib) <= 256 * 1024
+    assert int(file_blocks) * 512 <= 2 * LIMITS.max_download_bytes
+    assert errors.startswith("pipe:")
