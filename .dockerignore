@@ -1,0 +1,14 @@
+# Allow list: only what the images need enters the build context.
+*
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/alembic.ini
+!backend/src
+!backend/migrations
+!web
+!deploy/nginx.conf
+
+web/node_modules
+web/dist
+web/coverage
+**/__pycache__
