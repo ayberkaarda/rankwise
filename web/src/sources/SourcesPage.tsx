@@ -1,3 +1,4 @@
+import '../styles/data.css';
 import '../styles/sources.css';
 
 import { useEffect } from 'react';
