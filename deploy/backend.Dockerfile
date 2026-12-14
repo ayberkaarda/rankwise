@@ -1,10 +1,10 @@
 # Build context: repository root.
-FROM python:3.12-slim-trixie AS model
+FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS model
 COPY backend/src/rankwise/embedding/artifacts.py /build/
 RUN python /build/artifacts.py /models/bge-small-en-v1.5
 
 
-FROM ghcr.io/astral-sh/uv:0.13-python3.12-trixie-slim AS build
+FROM ghcr.io/astral-sh/uv:0.13-python3.12-trixie-slim@sha256:aaa014c13a1440b307ca45e18a8e70258f3045b48ca5f54ad29b90bd83446eb2 AS build
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_NO_DEV=1
 WORKDIR /app
 COPY backend/pyproject.toml backend/uv.lock ./
@@ -13,7 +13,7 @@ COPY backend/src ./src
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-editable
 
 
-FROM python:3.12-slim-trixie
+FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 # The worker reads repositories with Git. The package lists stay out of the image.
 RUN --mount=type=tmpfs,target=/var/lib/apt/lists \
     apt-get update && apt-get install --yes --no-install-recommends ca-certificates git

@@ -29,7 +29,7 @@ x-observability: &observability
 # publishes no ports from those. They pass bytes on and look at none of them.
 x-gateway: &gateway
   <<: *confined
-  image: nginxinc/nginx-unprivileged:stable-alpine
+  image: nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
   entrypoint: ["sh", "/etc/gateway/start.sh"]
   restart: unless-stopped
   mem_limit: 64m
@@ -160,7 +160,7 @@ services:
       context: ..
       dockerfile: deploy/backend.Dockerfile
     # The model takes 330 MiB. The rest is for uploads that arrive at the same time: they wait in
-    # /tmp, which counts as memory, and there is room for twenty of the largest.
+    # /tmp, which counts as memory. RANKWISE_MAX_CONCURRENT_UPLOADS limits them to eight.
     mem_limit: 1536m
     memswap_limit: 1536m
     pids_limit: 128
@@ -182,11 +182,11 @@ services:
     build:
       context: ..
       dockerfile: deploy/web.Dockerfile
-    # Uploads wait here too until they are complete.
-    mem_limit: 640m
-    memswap_limit: 640m
+    # Passes uploads on while they arrive. Only large answers of the API wait in /tmp.
+    mem_limit: 128m
+    memswap_limit: 128m
     pids_limit: 64
-    tmpfs: ["/tmp:size=512m,mode=1777"]
+    tmpfs: ["/tmp:size=64m,mode=1777"]
     networks: [web]
     depends_on:
       api:
@@ -221,7 +221,7 @@ services:
 
   prometheus:
     <<: *observability
-    image: prom/prometheus:v3.17.0
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
@@ -242,7 +242,7 @@ services:
 
   tempo:
     <<: *observability
-    image: grafana/tempo:3.1.2
+    image: grafana/tempo:3.1.2@sha256:9864b014568ad47fb5e8aab0a7b177c93fd4c0de73d80b2d7375a17cf0b0a731
     command: ["-config.file=/etc/tempo.yaml"]
     mem_limit: 512m
     volumes:
@@ -258,7 +258,7 @@ services:
 
   grafana:
     <<: *observability
-    image: grafana/grafana:13.3.3
+    image: grafana/grafana:13.3.3@sha256:0446304a3080a17bd1a795e37471547791d04ca3a72f40279013202e04a61e64
     environment:
       # Whoever can open the port may look, and nobody can change anything: there is no account,
       # and no way to log in. Dashboards and data sources come from the files below.

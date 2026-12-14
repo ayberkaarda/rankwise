@@ -19,24 +19,29 @@ test('every response is protected from sniffing and framing', async ({ page }) =
   expect(await policyOf(page, '/api/health')).toBe("default-src 'none'; frame-ancestors 'none'");
 });
 
-test('the API docs run under their own policy', async ({ page }) => {
-  // The page takes its script from a public CDN. A stand-in keeps the test offline, and the browser
-  // still applies the policy to the address.
-  await page.route(/^https:/, (route) =>
-    route.fulfill({
-      contentType: route.request().resourceType() === 'script' ? 'text/javascript' : 'text/css',
-      body:
-        route.request().resourceType() === 'script'
-          ? `window.SwaggerUIBundle = () => { document.title = 'docs ran'; return {}; };
-             SwaggerUIBundle.presets = {}; SwaggerUIBundle.SwaggerUIStandalonePreset = {};`
-          : '',
-    }),
-  );
-  const blocked: string[] = [];
-  page.on('console', (message) => {
-    if (message.text().includes('Content Security Policy')) blocked.push(message.text());
+test('the API reference runs under a policy that allows this origin only', async ({ page }) => {
+  expect(await policyOf(page, '/api/docs')).toContain("script-src 'self';");
+  expect(await policyOf(page, '/api/docs')).not.toMatch(/unsafe|http/);
+
+  const problems: string[] = [];
+  const origin = new URL(process.env.RANKWISE_WEB_URL ?? '').origin;
+  page.on('request', (request) => {
+    const url = request.url();
+    if (!url.startsWith(`${origin}/`) && !url.startsWith('data:')) problems.push(url);
   });
+  page.on('console', (message) => {
+    if (message.type() === 'error') problems.push(message.text());
+  });
+  page.on('pageerror', (error) => problems.push(String(error)));
+
   await page.goto('/api/docs');
-  await expect(page).toHaveTitle('docs ran');
-  expect(blocked).toEqual([]);
+
+  // Swagger UI has read the schema and drawn it, and an operation opens.
+  const search = page.locator('.opblock', { hasText: '/api/search' }).first();
+  await expect(search).toBeVisible();
+  await search.locator('.opblock-summary').click();
+  await expect(search.getByRole('button', { name: 'Try it out' })).toBeVisible();
+  // The style sheet applies.
+  await expect(page.locator('.info .title')).toHaveCSS('font-family', /sans-serif/);
+  expect(problems).toEqual([]);
 });
