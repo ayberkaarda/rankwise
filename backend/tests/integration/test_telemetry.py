@@ -22,6 +22,7 @@ from rankwise.ingest.pipeline import Pipeline
 from rankwise.ingest.queue import JobQueue, submit_document
 from rankwise.search.models import SearchConfig, SearchMode
 from rankwise.search.service import search
+from tests.support.api import AUTHORIZED
 from tests.support.corpus import Passage, add_source
 from tests.support.evaluation import GOLDEN, Lab
 from tests.support.hash_embedder import HashEmbedder
@@ -56,7 +57,9 @@ async def test_a_search_is_one_trace_with_a_span_per_stage(
 
     async with (
         app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app), base_url="http://localhost") as client,
+        AsyncClient(
+            transport=ASGITransport(app), base_url="http://localhost", headers=AUTHORIZED
+        ) as client,
     ):
         response = await client.get("/api/search", params={"q": SECRET, "mode": mode})
 
@@ -97,7 +100,9 @@ async def test_a_search_that_is_too_slow_counts_as_a_timeout(
 
     async with (
         app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app), base_url="http://localhost") as client,
+        AsyncClient(
+            transport=ASGITransport(app), base_url="http://localhost", headers=AUTHORIZED
+        ) as client,
     ):
         response = await client.get("/api/search", params={"q": SECRET})
 

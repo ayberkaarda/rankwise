@@ -6,6 +6,7 @@ from httpx import ASGITransport, AsyncClient
 
 from rankwise.api.app import create_app
 from rankwise.config import Settings
+from tests.support.api import AUTHORIZED
 
 
 @pytest.fixture
@@ -91,7 +92,7 @@ async def test_same_origin_and_nonbrowser_requests_are_accepted(
     app: FastAPI, url: str, host: str, headers: dict[str, str]
 ) -> None:
     async with AsyncClient(transport=ASGITransport(app), base_url=url) as client:
-        response = await client.post("/write", headers={"Host": host, **headers})
+        response = await client.post("/write", headers={"Host": host, **AUTHORIZED, **headers})
 
     assert response.status_code == 200
     assert response.json() == {"accepted": True}

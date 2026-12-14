@@ -16,6 +16,9 @@ import pytest
 
 SCRIPT = Path(__file__).parents[3] / "scripts" / "smoke.sh"
 MARKER = "privatetextofadocument"
+# With characters that mean something in JSON and in a configuration of curl.
+TOKEN = 'a-token-with-"quotes"-and-\\-backslashes'  # noqa: S105
+SESSION = "s" * 43
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "linux" or shutil.which("curl") is None, reason="needs bash and curl"
@@ -36,8 +39,38 @@ def _stack(answers: dict[str, Any]) -> Iterator[str]:
         def log_message(self, format: str, *args: Any) -> None:
             """Keep the test output readable."""
 
+        signed_in = False
+
+        def is_admitted(self, path: str) -> bool:
+            if not path.startswith("/api/") or path == "/api/health":
+                return True
+            if self.headers["Authorization"] == f"Bearer {TOKEN}":
+                return True
+            return Handler.signed_in and self.headers["Cookie"] == f"rankwise_session={SESSION}"
+
+        def do_POST(self) -> None:
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            Handler.signed_in = body == {"token": TOKEN}
+            self.send_response(204 if Handler.signed_in else 401)
+            if Handler.signed_in:
+                cookie = f"rankwise_session={SESSION}; HttpOnly; Path=/api; SameSite=strict"
+                self.send_header("Set-Cookie", cookie)
+            self.end_headers()
+
+        def do_DELETE(self) -> None:
+            Handler.signed_in = False
+            self.send_response(204)
+            self.end_headers()
+
         def do_GET(self) -> None:
             path = self.path.partition("?")[0]
+            if not self.is_admitted(path):
+                data = b'{"error":{"code":"unauthenticated","message":""}}'
+                self.send_response(401)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             body = answers.get(path, {"error": {"code": "not_found", "message": "Not Found"}})
             data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
             data = data.replace(b'": ', b'":').replace(b', "', b',"')
@@ -132,9 +165,17 @@ def test_a_failure_prints_no_content(broken: dict[str, Any], message: str) -> No
             text=True,
             timeout=60,
             check=False,
-            env={**os.environ, "API_URL": url, "WEB_URL": url, "SMOKE_WAIT_SECONDS": "5"},
+            env={
+                **os.environ,
+                "API_URL": url,
+                "WEB_URL": url,
+                "SMOKE_WAIT_SECONDS": "5",
+                "RANKWISE_ACCESS_TOKEN": TOKEN,
+            },
         )
 
     assert result.returncode == 1
     assert message in result.stderr
-    assert MARKER not in result.stdout + result.stderr
+    for secret in (MARKER, TOKEN, SESSION):
+        assert secret not in result.stdout + result.stderr
+    assert "signing in and out works" in result.stdout

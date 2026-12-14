@@ -24,6 +24,7 @@ from rankwise.evaluation.sets import import_golden
 from rankwise.ingest.pipeline import Pipeline
 from rankwise.ingest.queue import JobQueue
 from rankwise.ingest.worker import Step, experiment_step, ingestion_step
+from tests.support.api import AUTHORIZED
 from tests.support.hash_embedder import HashEmbedder
 
 PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
@@ -67,7 +68,9 @@ async def client(roles: Roles) -> AsyncIterator[AsyncClient]:
     app = create_app(Settings(database_url=roles.api_url), embedder=HashEmbedder())
     async with (
         app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app), base_url="http://127.0.0.1") as client,
+        AsyncClient(
+            transport=ASGITransport(app), base_url="http://127.0.0.1", headers=AUTHORIZED
+        ) as client,
     ):
         yield client
 
