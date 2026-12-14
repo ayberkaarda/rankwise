@@ -55,6 +55,8 @@ class SourceView(BaseModel):
     commit_sha: str | None
     ingested_at: datetime | None
     status: SourceStatus
+    # Why the latest ingestion failed, or what a source that is ready is missing.
+    error: str | None
     chunk_count: int
     languages: dict[str, int]
 
@@ -271,6 +273,7 @@ def _view(source: Source, counts: _LanguageCounts) -> SourceView:
         commit_sha=source.commit_sha,
         ingested_at=source.ingested_at,
         status=source.status,
+        error=source.error,
         chunk_count=sum(counts.values()),
         languages={lang: count for lang, count in counts.items() if lang is not None},
     )

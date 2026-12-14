@@ -173,7 +173,7 @@ async def test_a_failed_experiment_shows_its_error_only(client: AsyncClient, lab
 
     view = (await client.get(f"/api/experiments/{experiment_id}")).json()
     assert view["status"] == "failed"
-    assert "is incomplete" in view["error"]
+    assert "is not completely ingested" in view["error"]
     assert view["variants"][0]["metrics"] is None
     assert view["per_query"] == []
     assert (await client.get("/api/experiments")).json()["items"][0]["best"] is None

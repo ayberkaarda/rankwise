@@ -25,7 +25,7 @@ from rankwise.evaluation.provenance import describe_run
 from rankwise.evaluation.variants import DEFAULT_VARIANTS
 from rankwise.ingest.pipeline import Pipeline, fingerprint
 from rankwise.ingest.queue import JobQueue, submit_document
-from rankwise.ingest.worker import experiment_step, ingestion_step, work
+from rankwise.ingest.worker import Step, experiment_step, ingestion_step, work
 from rankwise.jobs import ClaimLostError
 from rankwise.search.models import SearchMode, SearchResponse
 from rankwise.search.service import SearchTimeoutError, search
@@ -216,8 +216,8 @@ async def test_missing_relevant_keys_are_named_before_anything_runs(
 @pytest.mark.parametrize(
     ("source", "message"),
     [
-        ({"status": SourceStatus.FAILED}, "could not be ingested"),
-        ({"fingerprint": None}, "is incomplete"),
+        ({"status": SourceStatus.FAILED, "fingerprint": None}, "is not completely ingested"),
+        ({"fingerprint": None}, "is not completely ingested"),
         ({"fingerprint": "v1:other-settings"}, "with other settings or another model"),
     ],
 )
@@ -271,53 +271,113 @@ async def test_new_content_right_before_the_results_are_stored_fails_the_run(
     assert await lab.count_results(experiment_id) == 0
 
 
-async def test_resubmitting_an_unchanged_source_restarts_the_run(
+async def test_content_that_changed_and_changed_back_fails_the_run(
     lab: Lab, before_search: dict[int, Hook]
 ) -> None:
-    """While the source waits for its worker, no search finds anything."""
+    async def ingest_twice() -> None:
+        await lab.change_source(ingested_at=func.now())
 
-    async def resubmit() -> None:
-        await lab.change_source(status=SourceStatus.QUEUED, queued_at=func.now())
-
-    async def confirm() -> None:
-        await lab.change_source(status=SourceStatus.READY)
-
-    before_search[3] = resubmit
-    # The source looks as before by the time that the run looks at it again.
-    before_search[SEARCHES_PER_PASS - 1] = confirm
-    interrupted = await lab.submit()
+    before_search[2] = ingest_twice
+    experiment_id = await lab.submit()
 
     await lab.work()
-    experiment = await lab.experiment(interrupted)
-    assert (experiment.status, experiment.progress_done) == (ExperimentStatus.QUEUED, 0)
-    assert await lab.count_results(interrupted) == 0
 
-    await lab.work()
+    experiment = await lab.experiment(experiment_id)
+    assert experiment.status is ExperimentStatus.FAILED
+    assert "was ingested with other content" in (experiment.error or "")
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"status": SourceStatus.QUEUED, "queued_at": func.now()},
+        {"status": SourceStatus.RUNNING},
+        {"status": SourceStatus.FAILED, "error": "Could not fetch"},
+    ],
+)
+async def test_an_update_that_changes_no_chunks_does_not_disturb_a_run(
+    lab: Lab, before_search: dict[int, Hook], monkeypatch: pytest.MonkeyPatch, state: dict[str, Any]
+) -> None:
+    monkeypatch.setattr(runner_module, "_REPORT_SECONDS", float("inf"))
     reference = await lab.submit()
     await lab.work()
 
-    assert (await lab.experiment(interrupted)).status is ExperimentStatus.DONE
-    assert await _measurements(lab, interrupted) == await _measurements(lab, reference)
+    async def change_state() -> None:
+        await lab.change_source(**state)
+
+    before_search[ALL_SEARCHES + 3] = change_state
+    disturbed = await lab.submit()
+    await lab.work()
+
+    assert (await lab.experiment(disturbed)).status is ExperimentStatus.DONE
+    assert await _measurements(lab, disturbed) == await _measurements(lab, reference)
 
 
-async def test_a_run_that_is_interrupted_again_and_again_fails(
-    lab: Lab, before_search: dict[int, Hook]
-) -> None:
-    async def touch() -> None:
-        await lab.change_source(queued_at=func.now())
-
-    # Every attempt stops after its first pass.
-    for attempt in range(3):
-        before_search[1 + attempt * SEARCHES_PER_PASS] = touch
+async def test_the_chunks_that_a_failed_update_left_can_be_measured(lab: Lab) -> None:
+    await lab.change_source(status=SourceStatus.FAILED, error="Could not fetch")
     experiment_id = await lab.submit()
+
+    await lab.work()
+
+    assert (await lab.experiment(experiment_id)).status is ExperimentStatus.DONE
+
+
+async def _upload(lab: Lab) -> uuid.UUID:
+    async with lab.sessions.begin() as session:
+        return (await submit_document(session, name="a.md", content=b"# A\n\ntext\n")).id
+
+
+def _steps(lab: Lab) -> tuple[Step, Step]:
+    sources = JobQueue(lab.sessions, lease_seconds=60, max_attempts=3)
+    return (
+        ingestion_step(sources, Pipeline(lab.settings, sources, HashEmbedder())),
+        experiment_step(lab.queue, lab.runner()),
+    )
+
+
+async def test_a_run_steps_aside_for_an_ingestion_and_starts_over(
+    lab: Lab, before_search: dict[int, Hook], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner_module, "_REPORT_SECONDS", 0)
+    reference = await lab.submit()
+    await lab.work()
+
+    async def upload() -> None:
+        await _upload(lab)
+
+    async def too_late() -> None:
+        pytest.fail("the ingestion had to wait")
+
+    # In the last pass, when nearly everything is measured.
+    before_search[2 * ALL_SEARCHES - 2] = upload
+    before_search[2 * ALL_SEARCHES - 1] = too_late
+    experiment_id = await lab.submit()
+    ingest, measure = _steps(lab)
+
+    assert await measure()
+    experiment = await lab.experiment(experiment_id)
+    assert (experiment.status, experiment.progress_done) == (ExperimentStatus.QUEUED, 0)
+    assert (experiment.claim_token, await lab.count_results(experiment_id)) == (None, 0)
+
+    before_search.clear()
+    assert await ingest()
+    assert await measure()
+    assert (await lab.experiment(experiment_id)).status is ExperimentStatus.DONE
+    assert await _measurements(lab, experiment_id) == await _measurements(lab, reference)
+
+
+async def test_a_run_does_not_step_aside_for_ever(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner_module, "_REPORT_SECONDS", 0)
+    experiment_id = await lab.submit()
+    # Never ingested, as if another one followed each time.
+    await _upload(lab)
 
     assert [await lab.work() for _ in range(4)] == [True, True, True, False]
 
     experiment = await lab.experiment(experiment_id)
-    assert (experiment.status, experiment.error) == (
-        ExperimentStatus.FAILED,
-        "The experiment was interrupted too many times",
-    )
+    assert (experiment.status, experiment.attempts) == (ExperimentStatus.DONE, 3)
 
 
 async def test_an_experiment_waits_for_its_source(lab: Lab) -> None:
@@ -427,9 +487,7 @@ async def test_a_search_that_takes_too_long_fails_the_run(
 
 
 async def test_the_worker_serves_both_queues(lab: Lab) -> None:
-    sources = JobQueue(lab.sessions, lease_seconds=60, max_attempts=3)
-    async with lab.sessions.begin() as session:
-        document = await submit_document(session, name="a.md", content=b"# A\n\ntext\n")
+    document_id = await _upload(lab)
     experiment_id = await lab.submit()
     idle = asyncio.Event()
 
@@ -437,11 +495,7 @@ async def test_the_worker_serves_both_queues(lab: Lab) -> None:
         idle.set()
         return False
 
-    steps = [
-        ingestion_step(sources, Pipeline(lab.settings, sources, HashEmbedder())),
-        experiment_step(lab.queue, lab.runner()),
-        nothing_left,
-    ]
+    steps = [*_steps(lab), nothing_left]
 
     worker = asyncio.create_task(work(steps, 0.01))
     try:
@@ -452,4 +506,4 @@ async def test_the_worker_serves_both_queues(lab: Lab) -> None:
 
     assert (await lab.experiment(experiment_id)).status is ExperimentStatus.DONE
     async with lab.sessions() as session:
-        assert (await session.get_one(Source, document.id)).status is SourceStatus.READY
+        assert (await session.get_one(Source, document_id)).status is SourceStatus.READY
