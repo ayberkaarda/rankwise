@@ -20,7 +20,8 @@ flowchart LR
 | Tempo      | <http://127.0.0.1:3482> | Trace API, for example `/api/traces/<trace id>`         |
 | Collector  | <http://127.0.0.1:4480> | OTLP over HTTP, for a process that runs outside Compose |
 
-All ports are bound to the loopback interface. Prometheus and Tempo keep three days, in volumes that
+None of them has a login, and the [access token](ARCHITECTURE.md#sign-in) of Rankwise is not for them. All ports are bound to the
+loopback interface, so every program and every user of the machine can open them, and nobody else. Prometheus and Tempo keep three days, in volumes that
 `docker compose down --volumes` deletes.
 
 ## The dashboard

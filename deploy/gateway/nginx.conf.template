@@ -83,6 +83,9 @@ http {
             proxy_set_header Host $http_host;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $connection_upgrade;
+            # Browsers send the cookies of a host to all of its ports, and Grafana has addresses under
+            # /api too. The session of Rankwise is none of its business.
+            proxy_set_header Cookie "";
             proxy_pass http://$observability_service;
         }
     }

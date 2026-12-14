@@ -2,13 +2,13 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 
-import { App } from '../App';
+import { Pages } from '../App';
 import { finishedExperiment, IDS, relabel, SOURCE } from '../test/experiments';
 import { failure, stubFetch } from '../test/fetch';
 
 function open(path: string) {
   window.history.replaceState(null, '', path);
-  return render(<App />);
+  return render(<Pages />);
 }
 
 const address = () => window.location.pathname + window.location.search;

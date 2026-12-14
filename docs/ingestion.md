@@ -20,9 +20,11 @@ which limits apply. The code is in [`rankwise/ingest`](../backend/src/rankwise/i
 A repository is named by its URL. A document is uploaded as the form field `file`:
 
 ```sh
-curl -s http://localhost:8480/api/sources -H 'Content-Type: application/json' \
+TOKEN="$(docker compose -f deploy/docker-compose.yml exec -T db access-token </dev/null)"
+api() { curl -s --config - "$@" <<<"oauth2-bearer = $TOKEN"; }
+api http://localhost:8480/api/sources -H 'Content-Type: application/json' \
   -d '{"kind": "repo", "uri": "https://github.com/sethvargo/go-retry"}'
-curl -s http://localhost:8480/api/sources -F file=@docs/ARCHITECTURE.md
+api http://localhost:8480/api/sources -F file=@docs/ARCHITECTURE.md
 ```
 
 Both answer `202` with the id and status of the source. The work is done by the worker process.
@@ -176,6 +178,7 @@ source the next time it is submitted. In Compose, add the variables to the `envi
 | 413 | The upload is too large |
 | 415 | The document is not Markdown, PDF or text, or the request is neither JSON nor a form |
 | 422 | The URL is not acceptable, or the file is empty, binary or not a PDF despite its name |
+| 401 | The access token is missing or wrong, or the session has ended ([Sign-in](ARCHITECTURE.md#sign-in)) |
 | 408 | The upload took too long to arrive |
 | 429 | Too many sources are unfinished, or too many documents are being uploaded. `Retry-After` says when to try again |
 | 503 | The database took too long to answer. `Retry-After` says when to try again |

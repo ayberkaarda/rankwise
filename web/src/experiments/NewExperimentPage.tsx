@@ -12,6 +12,7 @@ import { Problem } from '../components/Problem';
 import { formatCount, plural } from '../lib/format';
 import { useDelayed } from '../lib/useDelayed';
 import { usePolled } from '../lib/usePolled';
+import { useDraft, useInterrupted } from '../session/drafts';
 import {
   FIRST_VARIANTS,
   isUsed,
@@ -78,13 +79,17 @@ interface ExperimentFormProps {
 function ExperimentForm({ evalSets, onStale }: ExperimentFormProps) {
   const { busy, error, start } = useStartExperiment();
   const form = useRef<HTMLFormElement>(null);
-  const [name, setName] = useState('');
-  const [evalSetId, setEvalSetId] = useState(evalSets[0]?.id ?? '');
-  const [variants, setVariants] = useState(FIRST_VARIANTS);
+  const interrupted = useInterrupted('sending experiment', busy);
+  const [name, setName] = useDraft('experiment name', '');
+  const [chosenSet, setChosenSet] = useDraft('experiment query set', evalSets[0]?.id ?? '');
+  const [variants, setVariants] = useDraft('experiment variants', FIRST_VARIANTS);
   const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
   const [submitted, setSubmitted] = useState(false);
   const [replaced, setReplaced] = useState<string | null>(null);
 
+  const current = evalSets.filter(({ id }) => id !== replaced);
+  // A form that comes back after a sign-in can name a set that was replaced in the meantime.
+  const evalSetId = current.some(({ id }) => id === chosenSet) ? chosenSet : '';
   const problems = problemsOf(name, variants);
   if (!evalSetId) {
     problems.set(
@@ -92,13 +97,18 @@ function ExperimentForm({ evalSets, onStale }: ExperimentFormProps) {
       'A newer version of this query set was loaded. Choose it, then run again.',
     );
   }
+  let failure: string | null = null;
+  if (error && evalSetId) failure = startProblem(error);
+  else if (interrupted && !busy) {
+    failure =
+      'Your session ended while this was being sent. If it is not among the experiments, run it again.';
+  }
   // A field is judged once it was left, and all of them once the form was sent.
   const problemOf = (id: string) => (submitted || left.has(id) ? (problems.get(id) ?? null) : null);
   const leave = (id: string) => {
     setLeft((previous) => new Set(previous).add(id));
   };
 
-  const current = evalSets.filter(({ id }) => id !== replaced);
   const queries = current.find(({ id }) => id === evalSetId)?.query_count ?? 0;
 
   async function submit(event: SyntheticEvent) {
@@ -118,7 +128,7 @@ function ExperimentForm({ evalSets, onStale }: ExperimentFormProps) {
     if (refused?.status === 409) {
       // Everything else in the form is still good. Only the set has to be chosen again.
       setReplaced(evalSetId);
-      setEvalSetId('');
+      setChosenSet('');
       onStale();
       form.current?.querySelector<HTMLElement>('#eval-set')?.focus();
     }
@@ -181,7 +191,7 @@ function ExperimentForm({ evalSets, onStale }: ExperimentFormProps) {
             aria-invalid={problemOf('eval-set') !== null}
             aria-describedby={problemOf('eval-set') ? 'eval-set-problem' : undefined}
             onChange={(event) => {
-              setEvalSetId(event.target.value);
+              setChosenSet(event.target.value);
             }}
           >
             {!evalSetId && <option value="">Choose a query set</option>}
@@ -238,7 +248,7 @@ function ExperimentForm({ evalSets, onStale }: ExperimentFormProps) {
           </button>
         </p>
       </section>
-      <Problem id="failure" message={error && evalSetId ? startProblem(error) : null} />
+      <Problem id="failure" message={failure} />
       <div className="send">
         <button className="btn pri" type="submit" aria-disabled={busy}>
           {busy ? 'Starting' : 'Run experiment'}

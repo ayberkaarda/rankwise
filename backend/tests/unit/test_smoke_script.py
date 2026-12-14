@@ -16,6 +16,8 @@ import pytest
 
 SCRIPT = Path(__file__).parents[3] / "scripts" / "smoke.sh"
 MARKER = "privatetextofadocument"
+TOKEN = "a-token-that-only-the-tests-know"  # noqa: S105
+SESSION = "s" * 43
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "linux" or shutil.which("curl") is None, reason="needs bash and curl"
@@ -30,14 +32,58 @@ EXPERIMENT = {"id": "e1", "name": "Keyword, vector and hybrid"}
 EVAL_SET = {"eval_set": {"id": "g1", "name": "resilience"}}
 
 
+type Refusal = tuple[int, str, dict[str, str]]
+WRONG_TOKEN: Refusal = (401, "invalid_token", {})
+
+
 @contextmanager
-def _stack(answers: dict[str, Any]) -> Iterator[str]:
+def _stack(answers: dict[str, Any], refusal: Refusal = WRONG_TOKEN) -> Iterator[str]:
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
             """Keep the test output readable."""
 
+        signed_in = False
+
+        def is_admitted(self, path: str) -> bool:
+            if not path.startswith("/api/") or path == "/api/health":
+                return True
+            if self.headers["Authorization"] == f"Bearer {TOKEN}":
+                return True
+            return Handler.signed_in and self.headers["Cookie"] == f"rankwise_session={SESSION}"
+
+        def do_POST(self) -> None:
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            Handler.signed_in = body == {"token": TOKEN}
+            if not Handler.signed_in:
+                status, code, headers = refusal
+                data = json.dumps({"error": {"code": code, "message": ""}}).replace(" ", "")
+                self.send_response(status)
+                for name, value in headers.items():
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data.encode())
+                return
+            self.send_response(204)
+            if Handler.signed_in:
+                cookie = f"rankwise_session={SESSION}; HttpOnly; Path=/api; SameSite=strict"
+                self.send_header("Set-Cookie", cookie)
+            self.end_headers()
+
+        def do_DELETE(self) -> None:
+            Handler.signed_in = False
+            self.send_response(204)
+            self.end_headers()
+
         def do_GET(self) -> None:
             path = self.path.partition("?")[0]
+            if not self.is_admitted(path):
+                data = b'{"error":{"code":"unauthenticated","message":""}}'
+                self.send_response(401)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             body = answers.get(path, {"error": {"code": "not_found", "message": "Not Found"}})
             data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
             data = data.replace(b'": ', b'":').replace(b', "', b',"')
@@ -124,17 +170,50 @@ def test_a_failure_prints_no_content(broken: dict[str, Any], message: str) -> No
     source = SCRIPT.read_text(encoding="utf-8")
     if "/api/search" not in broken:
         source = source.replace('do check_search "$mode"; done', "do true; done")
-    with _stack(answers) as url:
-        result = subprocess.run(
+    result = _run(source, answers)
+
+    assert result.returncode == 1
+    assert message in result.stderr
+    for secret in (MARKER, TOKEN, SESSION):
+        assert secret not in result.stdout + result.stderr
+    assert "signing in and out works" in result.stdout
+
+
+def _run(
+    source: str, answers: dict[str, Any], refusal: Refusal = WRONG_TOKEN
+) -> subprocess.CompletedProcess[str]:
+    with _stack(answers, refusal) as url:
+        return subprocess.run(
             ["bash"],  # noqa: S607
             input=source,
             capture_output=True,
             text=True,
             timeout=60,
             check=False,
-            env={**os.environ, "API_URL": url, "WEB_URL": url, "SMOKE_WAIT_SECONDS": "5"},
+            env={
+                **os.environ,
+                "API_URL": url,
+                "WEB_URL": url,
+                "SMOKE_WAIT_SECONDS": "5",
+                "RANKWISE_ACCESS_TOKEN": TOKEN,
+            },
         )
 
-    assert result.returncode == 1
-    assert message in result.stderr
-    assert MARKER not in result.stdout + result.stderr
+
+@pytest.mark.parametrize(
+    ("refusal", "accepted"),
+    [
+        (WRONG_TOKEN, True),
+        # Somebody else has used up the attempts.
+        ((429, "too_many_attempts", {"Retry-After": "42"}), True),
+        ((429, "too_many_attempts", {}), False),
+        ((429, "too_many_requests", {"Retry-After": "42"}), False),
+        ((401, "unauthenticated", {}), False),
+        ((500, "internal_error", {}), False),
+    ],
+)
+def test_a_wrong_token_may_meet_the_limit(refusal: Refusal, accepted: bool) -> None:
+    result = _run(SCRIPT.read_text(encoding="utf-8"), GOOD, refusal)
+
+    assert ("signing in and out works" in result.stdout) is accepted
+    assert ("a wrong token is not refused" in result.stderr) is not accepted

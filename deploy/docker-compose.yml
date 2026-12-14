@@ -65,6 +65,10 @@ services:
     volumes:
       - db-data:/var/lib/postgresql/data
       - db-socket:/var/run/postgresql
+      # For `docker compose exec db access-token` and `database-url`. PostgreSQL itself does not use
+      # them, and whoever controls this container has all the data without them.
+      - access-token:/run/rankwise/access
+      - owner-password:/run/rankwise/owner:ro
     healthcheck:
       # Over TCP, because the temporary server of the first start listens on the socket only.
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "rankwise", "-d", "rankwise"]
@@ -75,7 +79,8 @@ services:
       start_interval: 1s
 
   roles:
-    # Creates the passwords and the roles, through the socket of the database and without a network.
+    # Creates the access token, the passwords and the roles, through the socket of the database and
+    # without a network.
     <<: *confined
     image: rankwise-db
     pull_policy: never
@@ -84,6 +89,7 @@ services:
     network_mode: none
     volumes:
       - db-socket:/var/run/postgresql
+      - access-token:/run/rankwise/access
       - owner-password:/run/rankwise/owner
       - api-password:/run/rankwise/api
       - worker-password:/run/rankwise/worker
@@ -169,9 +175,13 @@ services:
     environment:
       RANKWISE_DATABASE_URL: postgresql+psycopg://rankwise_api@db:5432/rankwise
       RANKWISE_DATABASE_PASSWORD_FILE: /run/rankwise/api/password
+      # The only source of the token. RANKWISE_ACCESS_TOKEN would win over the file, so it must not be
+      # set here: a changed file would then have no effect.
+      RANKWISE_ACCESS_TOKEN_FILE: /run/rankwise/access/token
       <<: *telemetry
     volumes:
       - api-password:/run/rankwise/api:ro
+      - access-token:/run/rankwise/access:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -318,5 +328,6 @@ volumes:
   owner-password:
   api-password:
   worker-password:
+  access-token:
   prometheus-data:
   tempo-data:

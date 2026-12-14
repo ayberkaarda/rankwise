@@ -9,6 +9,7 @@ from httpx import ASGITransport, AsyncClient
 
 from rankwise.api.app import create_app
 from rankwise.config import Settings
+from tests.support.api import AUTHORIZED
 from tests.support.hash_embedder import HashEmbedder
 
 
@@ -17,7 +18,9 @@ async def client(database_url: str) -> AsyncIterator[AsyncClient]:
     app = create_app(Settings(database_url=database_url), embedder=HashEmbedder())
     async with (
         app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app), base_url="http://127.0.0.1") as client,
+        AsyncClient(
+            transport=ASGITransport(app), base_url="http://127.0.0.1", headers=AUTHORIZED
+        ) as client,
     ):
         yield client
 

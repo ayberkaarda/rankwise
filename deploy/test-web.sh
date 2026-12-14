@@ -34,13 +34,15 @@ done
 logs() { docker logs "$web" 2>&1; }
 
 # The name of the API does not exist yet.
-status="$(curl --silent --max-time 60 --output /dev/null --write-out '%{http_code}' "$url/api/search?q=$word")"
+status="$(curl --silent --max-time 60 --output /dev/null --write-out '%{http_code}' \
+  --header "Authorization: Bearer $word-token" --cookie "rankwise_session=$word-session" \
+  "$url/api/search?q=$word")"
 [[ "$status" == 50* ]] && result=yes || result=no
 check "a search without an API fails ($status)" "$result"
 [[ "$(logs)" == *"/api/search"* ]] && result=yes || result=no
 check "the failed search is in the log" "$result"
 [[ "$(logs)" != *"$word"* ]] && result=yes || result=no
-check "its words are not" "$result"
+check "its words, its token and its session are not" "$result"
 
 # Accepts connections and says nothing. The web image brings everything that this takes.
 docker run --detach --name "$api" --network "$network" --network-alias api --entrypoint sh "$image" \

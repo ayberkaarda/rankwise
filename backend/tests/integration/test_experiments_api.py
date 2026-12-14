@@ -14,6 +14,7 @@ from rankwise.db.session import create_engine
 from rankwise.evaluation.aggregate import QueryMeasurement, VariantMeasurements, aggregate
 from rankwise.evaluation.sets import import_golden
 from rankwise.evaluation.variants import DEFAULT_VARIANTS
+from tests.support.api import AUTHORIZED
 from tests.support.evaluation import GOLDEN, Lab
 from tests.support.hash_embedder import HashEmbedder
 
@@ -48,7 +49,9 @@ async def client(lab: Lab) -> AsyncIterator[AsyncClient]:
     app = create_app(lab.settings, embedder=HashEmbedder())
     async with (
         app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app), base_url="http://localhost") as client,
+        AsyncClient(
+            transport=ASGITransport(app), base_url="http://localhost", headers=AUTHORIZED
+        ) as client,
     ):
         yield client
 

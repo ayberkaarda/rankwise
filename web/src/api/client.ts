@@ -2,6 +2,7 @@ import * as v from 'valibot';
 
 import {
   acceptedSchema,
+  emptySchema,
   errorBodySchema,
   evalSetListSchema,
   evalSetSchema,
@@ -15,6 +16,7 @@ import {
   type SearchMode,
   type SearchResponse,
   searchResponseSchema,
+  sessionSchema,
   type Source,
   sourceListSchema,
   type SourceProgress,
@@ -42,29 +44,57 @@ export class ApiError extends Error {
   }
 }
 
+const sessionEnd = new EventTarget();
+
+/** Call `listener` whenever a request is refused because the session is over. Returns how to stop. */
+export function onSessionEnd(listener: () => void): () => void {
+  sessionEnd.addEventListener('end', listener);
+  return () => {
+    sessionEnd.removeEventListener('end', listener);
+  };
+}
+
+// Aborted when the session of the requests below begins or ends.
+let session = new AbortController();
+
+/**
+ * Forget everything that was asked so far. An answer to a request of one session says nothing about the
+ * next one, however late it arrives.
+ */
+export function dropRequests(): void {
+  session.abort();
+  session = new AbortController();
+}
+
 async function request<Schema extends v.GenericSchema>(
   schema: Schema,
   path: string,
   init: RequestInit,
 ): Promise<v.InferOutput<Schema>> {
+  const signal = init.signal ? AbortSignal.any([init.signal, session.signal]) : session.signal;
   let response: Response;
   let body: unknown;
   try {
-    response = await fetch(`/api${path}`, init);
+    response = await fetch(`/api${path}`, { ...init, signal });
     body = await response.json().catch(() => null);
   } catch (error) {
-    if (init.signal?.aborted) throw error;
+    if (signal.aborted) throw error;
     throw new ApiError(
       'network_error',
       'The server did not answer. Check that the API is running.',
     );
   }
-  init.signal?.throwIfAborted();
+  signal.throwIfAborted();
 
   if (!response.ok) {
     const parsed = v.safeParse(errorBodySchema, body);
     if (parsed.success) {
       const { code, message } = parsed.output.error;
+      if (code === 'unauthenticated') {
+        sessionEnd.dispatchEvent(new Event('end'));
+        // The page that asked is gone now, and an error is nothing to show on its way out.
+        signal.throwIfAborted();
+      }
       throw new ApiError(code, message, response.status);
     }
     // The proxy answers with an HTML page when the API itself is down.
@@ -85,6 +115,27 @@ async function request<Schema extends v.GenericSchema>(
     );
   }
   return parsed.output;
+}
+
+/** Whether this browser has a session. It never fails for lack of one, so it can be asked first. */
+export async function isSignedIn(signal: AbortSignal): Promise<boolean> {
+  return (await request(sessionSchema, '/session', { signal })).signed_in;
+}
+
+/**
+ * Exchange the access token for a session. The session is a cookie that scripts cannot read, and this is
+ * the only request that ever carries the token.
+ */
+export async function signIn(token: string): Promise<void> {
+  await request(emptySchema, '/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+}
+
+export async function signOut(): Promise<void> {
+  await request(emptySchema, '/session', { method: 'DELETE' });
 }
 
 export interface SearchRequest {

@@ -13,6 +13,11 @@ export const errorBodySchema = v.object({
   error: v.object({ code: v.string(), message: v.string() }),
 });
 
+/** An answer without a body. */
+export const emptySchema = v.null();
+
+export const sessionSchema = v.object({ signed_in: v.boolean() });
+
 const sourceStatus = v.picklist(['queued', 'running', 'ready', 'failed']);
 
 export const sourceSchema = v.object({

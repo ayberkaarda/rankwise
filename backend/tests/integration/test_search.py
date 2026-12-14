@@ -24,6 +24,7 @@ from rankwise.search.connection import search_connection
 from rankwise.search.fusion import FusedHit, rrf_fuse
 from rankwise.search.models import FusionMethod, SearchConfig, SearchMode
 from rankwise.search.service import search
+from tests.support.api import AUTHORIZED
 from tests.support.corpus import Passage, add_source
 from tests.support.hash_embedder import HashEmbedder
 
@@ -56,7 +57,9 @@ async def app(database_url: str) -> AsyncIterator[FastAPI]:
 
 @pytest.fixture
 async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
-    async with AsyncClient(transport=ASGITransport(app), base_url="http://localhost") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app), base_url="http://localhost", headers=AUTHORIZED
+    ) as client:
         yield client
 
 

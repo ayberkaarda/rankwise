@@ -7,9 +7,10 @@ from fastapi import FastAPI
 
 from rankwise import __version__, telemetry
 from rankwise.api import docs
+from rankwise.api.auth import AuthenticationMiddleware, create_authenticator
 from rankwise.api.errors import install_error_handlers
 from rankwise.api.queue_depth import report_queue_depth
-from rankwise.api.routers import eval_sets, experiments, health, search, sources
+from rankwise.api.routers import eval_sets, experiments, health, search, session, sources
 from rankwise.api.security import RequestSecurityMiddleware
 from rankwise.api.uploads import UploadSlots
 from rankwise.config import Settings
@@ -48,6 +49,7 @@ async def _prepare_embedder(settings: Settings, embedder: Embedder | None) -> Em
 def create_app(settings: Settings | None = None, embedder: Embedder | None = None) -> FastAPI:
     """Build the application. `embedder` replaces the bundled model, which tests use."""
     settings = settings or Settings()
+    authenticator = create_authenticator(settings)
     telemetry.configure_logging(_SERVICE, settings.log_level)
 
     @asynccontextmanager
@@ -55,6 +57,7 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
         engine = create_engine(settings.database_url)
         try:
             app.state.settings = settings
+            app.state.authenticator = authenticator
             app.state.engine = engine
             app.state.session_factory = create_session_factory(engine)
             app.state.upload_slots = UploadSlots(settings.max_concurrent_uploads)
@@ -76,9 +79,14 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
         telemetry=telemetry.FASTAPI_TELEMETRY,
     )
     install_error_handlers(app)
+    docs.describe_authentication(app)
+    # The last one added sees a request first. So a cookie is looked at only after the check that
+    # the request does not come from another site.
+    app.add_middleware(AuthenticationMiddleware, authenticator=authenticator)
     app.add_middleware(RequestSecurityMiddleware, allowed_hosts=settings.allowed_hosts)
     app.add_middleware(telemetry.TelemetryMiddleware)
     app.include_router(health.router, prefix="/api")
+    app.include_router(session.router, prefix="/api")
     app.include_router(sources.router, prefix="/api")
     app.include_router(search.router, prefix="/api")
     app.include_router(eval_sets.router, prefix="/api")

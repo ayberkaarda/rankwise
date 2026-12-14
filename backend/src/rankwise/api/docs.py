@@ -5,8 +5,9 @@ that CDN delivers would run with access to the whole API, so the files are bundl
 """
 
 from pathlib import Path
+from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 
 router = APIRouter(prefix="/docs", include_in_schema=False)
@@ -18,7 +19,7 @@ PINNED = {
     "swagger-ui.css": "7eb9f5a125e4bc9b3f0b71869b66d1a3d7c501f972f53d44ef91c2ae6c5bda5e",
     "favicon-32x32.png": "3ed612f41e050ca5e7000cad6f1cbe7e7da39f65fca99c02e99e6591056e5837",
 }
-_FILES = {name: _STATIC / "swagger-ui" / name for name in PINNED} | {
+FILES = {name: _STATIC / "swagger-ui" / name for name in PINNED} | {
     "start.js": _STATIC / "start.js"
 }
 _MEDIA_TYPES = {".js": "text/javascript", ".css": "text/css", ".png": "image/png"}
@@ -57,7 +58,28 @@ async def get_docs() -> HTMLResponse:
 
 @router.get("/{name}")
 async def get_docs_file(name: str) -> FileResponse:
-    file = _FILES.get(name)
+    file = FILES.get(name)
     if file is None:
         raise HTTPException(404)
     return FileResponse(file, media_type=_MEDIA_TYPES[file.suffix], headers=_HEADERS)
+
+
+def describe_authentication(app: FastAPI) -> None:
+    """Add the access token to the schema, which gives the page its "Authorize" button.
+
+    Applies to all operations. The few that are open say so themselves.
+    """
+    describe = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        schema = describe()
+        schemes = schema.setdefault("components", {}).setdefault("securitySchemes", {})
+        schemes["AccessToken"] = {
+            "type": "http",
+            "scheme": "bearer",
+            "description": "The access token of this installation. The README says how to get it.",
+        }
+        schema["security"] = [{"AccessToken": []}]
+        return schema
+
+    app.openapi = openapi  # type: ignore[method-assign]

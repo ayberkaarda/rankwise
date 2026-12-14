@@ -16,6 +16,9 @@ DEMO_CORPUS = Path(__file__).parents[3] / "demo" / "corpus"
 WITHOUT_EFFECT = {
     "database_url",
     "database_password_file",
+    "access_token",
+    "access_token_file",
+    "session_cookie_secure",
     "embedding_model_dir",
     "health_timeout_seconds",
     "log_level",

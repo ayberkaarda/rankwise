@@ -85,6 +85,9 @@ def check_secrets() -> None:
     for owner in {"owner", "api", "worker"} - {SERVICE}:
         path = Path(f"/run/rankwise/{owner}/password")
         report(not path.exists(), f"has no access to the password of {owner}")
+    if SERVICE != "api":
+        path = Path("/run/rankwise/access/token")
+        report(not path.exists(), "has no access to the access token")
     leaked = [
         name for name, value in os.environ.items() if "://" in value and make_url(value).password
     ] if SERVICE in ("api", "worker") else []  # fmt: skip

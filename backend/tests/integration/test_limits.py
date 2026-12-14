@@ -18,6 +18,7 @@ from rankwise.db.session import create_engine as create_async_engine
 from rankwise.db.session import create_session_factory
 from rankwise.ingest.pipeline import Pipeline
 from rankwise.ingest.queue import JobQueue, submit_document
+from tests.support.api import AUTHORIZED
 from tests.support.hash_embedder import HashEmbedder
 
 SLOTS = 2
@@ -34,7 +35,9 @@ async def _serve(settings: Settings) -> AsyncIterator[tuple[FastAPI, AsyncClient
     app = create_app(settings, embedder=HashEmbedder())
     async with (
         app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app), base_url="http://127.0.0.1") as client,
+        AsyncClient(
+            transport=ASGITransport(app), base_url="http://127.0.0.1", headers=AUTHORIZED
+        ) as client,
     ):
         yield app, client
 
@@ -142,6 +145,7 @@ async def test_a_lost_connection_frees_its_place(settings: Settings) -> None:
                 "root_path": "",
                 "headers": [
                     (b"host", b"127.0.0.1"),
+                    (b"authorization", AUTHORIZED["Authorization"].encode()),
                     (b"content-type", HEADERS["content-type"].encode()),
                 ],
                 "client": ("127.0.0.1", 1),

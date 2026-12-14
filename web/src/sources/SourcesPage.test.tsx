@@ -2,12 +2,12 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 
-import { App } from '../App';
+import { Pages } from '../App';
 import { failure, stubFetch } from '../test/fetch';
 
 function open() {
   window.history.replaceState(null, '', '/sources');
-  return render(<App />);
+  return render(<Pages />);
 }
 
 const row = (name: string) =>

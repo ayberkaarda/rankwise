@@ -14,6 +14,7 @@ from rankwise.config import Settings
 from rankwise.db.session import create_engine, create_session_factory
 from rankwise.ingest.pipeline import Pipeline
 from rankwise.ingest.queue import JobQueue
+from tests.support.api import AUTHORIZED
 from tests.support.hash_embedder import HashEmbedder
 
 MAX_UPLOAD_BYTES = 100_000
@@ -29,7 +30,9 @@ async def _connect(settings: Settings) -> AsyncIterator[AsyncClient]:
     app = create_app(settings, embedder=HashEmbedder())
     async with (
         app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app), base_url="http://localhost") as client,
+        AsyncClient(
+            transport=ASGITransport(app), base_url="http://localhost", headers=AUTHORIZED
+        ) as client,
     ):
         yield client
 

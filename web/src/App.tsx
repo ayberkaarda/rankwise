@@ -4,6 +4,7 @@ import { Link, Route, Switch, useLocation } from 'wouter';
 import { PageBoundary } from './components/PageBoundary';
 import { Shell } from './components/Shell';
 import { SearchPage } from './search/SearchPage';
+import { SessionGate } from './session/SessionGate';
 
 const ExperimentsPage = lazy(() =>
   import('./experiments/ExperimentsPage').then((module) => ({ default: module.ExperimentsPage })),
@@ -21,6 +22,15 @@ const SourcesPage = lazy(() =>
 );
 
 export function App() {
+  return (
+    <SessionGate>
+      <Pages />
+    </SessionGate>
+  );
+}
+
+/** The app behind the sign-in page. */
+export function Pages() {
   const [path] = useLocation();
   return (
     <Shell>
