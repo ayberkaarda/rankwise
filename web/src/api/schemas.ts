@@ -23,6 +23,7 @@ export const sourceSchema = v.object({
   commit_sha: v.nullable(v.string()),
   ingested_at: v.nullable(v.string()),
   status: sourceStatus,
+  error: v.nullable(v.string()),
   chunk_count: count,
   languages: v.record(v.string(), count),
 });

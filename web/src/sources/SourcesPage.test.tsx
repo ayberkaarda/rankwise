@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 
 import { App } from '../App';
-import { SOURCE } from '../test/experiments';
 import { failure, stubFetch } from '../test/fetch';
 
 function open() {
@@ -263,15 +262,28 @@ test('a document that is ready in part can be uploaded again', async () => {
   expect(within(guide).getByRole('link', { name: 'Upload it again' })).toBeVisible();
 });
 
-test('asks for the details of a ready source once, not with every change of the list', async () => {
+test('asks for the details of a settled source only when it is opened', async () => {
   const { api, calls } = stubFetch();
   open();
-  await row('courier');
-  const path = `/api/sources/${SOURCE}/status`;
-  await waitFor(() => {
-    expect(calls(path)).toHaveLength(1);
-  });
+  const courier = await row('courier');
   api.finish('gatehouse');
-  await row('gatehouse');
-  expect(calls(path)).toHaveLength(1);
+  expect(await row('gatehouse')).toHaveTextContent('Ready');
+  const path = (name: string) =>
+    `/api/sources/${api.sources.find((source) => source.name === name)?.id ?? ''}/status`;
+  expect(calls(path('courier'))).toHaveLength(0);
+  expect(calls(path('old-wiki'))).toHaveLength(0);
+
+  await userEvent.click(within(courier).getByRole('button', { name: 'Show chunks by kind' }));
+  expect(calls(path('courier'))).toHaveLength(1);
+});
+
+test('says that a failed update left the earlier version searchable', async () => {
+  const { api } = stubFetch();
+  api.sources = api.sources.map((source) =>
+    source.name === 'courier' ? { ...source, status: 'failed', error: 'Could not clone' } : source,
+  );
+  open();
+  expect(await row('courier')).toHaveTextContent(
+    'The update failed. Searches use the version indexed before. Could not clone',
+  );
 });

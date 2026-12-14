@@ -55,23 +55,34 @@ function SourceRow({ source, progress, onOpen, onRetry }: SourceRowProps) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const { id, kind, name, uri, status, commit_sha: commit, ingested_at: ingestedAt } = source;
+  const {
+    id,
+    kind,
+    name,
+    uri,
+    status,
+    error,
+    commit_sha: commit,
+    ingested_at: ingestedAt,
+  } = source;
   const kindsId = `kinds-${id}`;
   const languages = languageList(source.languages);
-  const reason = progress?.error ?? null;
   // A source can be ready although some of its files could not be read.
-  const partly = status === 'ready' && reason !== null;
+  const partly = status === 'ready' && error !== null;
   const incomplete = status === 'failed' || partly;
-  let note = status === 'failed' ? reason : null;
-  if (partly) note = `Ready to search, but not complete: ${reason}`;
+  let note = status === 'failed' ? error : null;
+  if (partly) note = `Ready to search, but not complete: ${error}`;
+  if (status === 'failed' && source.chunk_count > 0) {
+    note = `The update failed. Searches use the version indexed before. ${error ?? ''}`;
+  }
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setProblem(null);
     try {
       await action();
-    } catch (error) {
-      setProblem(submitProblem(error));
+    } catch (reason) {
+      setProblem(submitProblem(reason));
     } finally {
       setBusy(false);
     }
@@ -114,7 +125,8 @@ function SourceRow({ source, progress, onOpen, onRetry }: SourceRowProps) {
                 aria-controls={kindsId}
                 onClick={() => {
                   setOpen(!open);
-                  if (!open && !progress) void run(() => onOpen(id));
+                  // Every time, because the source may have been indexed again since the last one.
+                  if (!open) void run(() => onOpen(id));
                 }}
               >
                 {open ? 'Hide chunks by kind' : 'Show chunks by kind'}

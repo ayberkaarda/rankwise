@@ -17,7 +17,7 @@ export interface News {
 export interface SourcesState {
   /** Null until the first answer. */
   sources: readonly Source[] | null;
-  /** What only the status call knows: stage, progress, error and chunks by kind. */
+  /** What only the status call knows: stage, progress and chunks by kind. */
   details: Details;
   /** The list could not be loaded. Cleared by the next successful load. */
   error: ApiError | null;
@@ -49,7 +49,6 @@ export function useSources(): SourcesState {
   const lifetime = useRef<AbortController>(null);
   const loading = useRef<AbortController>(null);
   const listed = useRef<readonly Source[]>([]);
-  const detailed = useRef(new Set<string>());
 
   const announce = useCallback((text: string) => {
     setNews(({ id }) => ({ id: id + 1, text }));
@@ -76,21 +75,10 @@ export function useSources(): SourcesState {
       setSources(next);
       setError(null);
       if (done.length > 0) setNews(({ id }) => ({ id: id + 1, text: done.join(' ') }));
-      // The list does not say why a source failed or that a ready one is incomplete. A ready source
-      // changes only with its next indexing, so it is asked once for each.
-      const settled = next.filter(({ status }) => status === 'ready' || status === 'failed');
-      await Promise.allSettled(
-        settled.map(async ({ id, status, ingested_at: ingestedAt }) => {
-          const version = `${id} ${ingestedAt ?? ''}`;
-          if (status === 'ready' && detailed.current.has(version)) return;
-          await loadDetails(id);
-          if (status === 'ready') detailed.current.add(version);
-        }),
-      );
     } catch (reason) {
       if (!signal.aborted) setError(toApiError(reason));
     }
-  }, [loadDetails]);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();

@@ -123,6 +123,7 @@ function repository(id: string, name: string, rest: Partial<Source>): Source {
     commit_sha: null,
     ingested_at: null,
     status: 'queued',
+    error: null,
     chunk_count: 0,
     languages: {},
     ...rest,
@@ -159,7 +160,10 @@ export class MockApi {
         uri: 'http-field-guide.pdf',
       },
       repository(LEDGERLINE, 'ledgerline', {}),
-      repository(OLD_WIKI, 'old-wiki', { status: 'failed' }),
+      repository(OLD_WIKI, 'old-wiki', {
+        status: 'failed',
+        error: 'Could not clone: repository not found.',
+      }),
     ];
     this.progress.set(GATEHOUSE, {
       stage: 'embed',
@@ -169,7 +173,6 @@ export class MockApi {
     });
     this.progress.set(COURIER, { chunks_by_kind: { ...KINDS, function: 636 } });
     this.progress.set(FIELD_GUIDE, { chunks_by_kind: { section: 41, paragraph: 277 } });
-    this.progress.set(OLD_WIKI, { error: 'Could not clone: repository not found.' });
   }
 
   /** Let the worker finish a source. */
@@ -184,8 +187,9 @@ export class MockApi {
   /** Let a source be ready although the worker could not read all of its files. */
   finishPartly(name: string, error: string) {
     this.finish(name);
-    const id = this.sources.find((source) => source.name === name)?.id ?? '';
-    this.progress.set(id, { error, chunks_by_kind: KINDS });
+    this.sources = this.sources.map((source) =>
+      source.name === name ? { ...source, error } : source,
+    );
   }
 
   /** Let the worker give up on a source. */
@@ -209,7 +213,7 @@ export class MockApi {
         stage: null,
         processed: 0,
         total: 0,
-        error: null,
+        error: source.error,
         chunks_by_kind: {},
         ...this.progress.get(source.id),
       });
@@ -251,7 +255,7 @@ export class MockApi {
     }
     const existing = this.sources.find((source) => source.uri === uri);
     const id = existing?.id ?? `0b6f3c52-5f0e-4d53-9a39-${this.sources.length}`.padEnd(36, '0');
-    if (existing) existing.status = 'queued';
+    if (existing) Object.assign(existing, { status: 'queued', error: null });
     else if (uri) {
       const name =
         uri
