@@ -71,12 +71,14 @@ def _execute(url: str, statement: str) -> list[tuple[object, ...]]:
         engine.dispose()
 
 
-def _add_source(url: str, identity: str) -> None:
+def _add_source(url: str, identity: str) -> uuid.UUID:
+    source_id = uuid.uuid4()
     _execute(
         url,
         "INSERT INTO source (id, kind, uri, identity, name) "  # noqa: S608 - fixed test values
-        f"VALUES ('{uuid.uuid4()}', 'repo', 'u', '{identity}', 'repo')",
+        f"VALUES ('{source_id}', 'repo', 'u', '{identity}', 'repo')",
     )
+    return source_id
 
 
 def test_load_golden(
@@ -86,16 +88,18 @@ def test_load_golden(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("RANKWISE_DATABASE_URL", database_url)
-    _add_source(database_url, "one")
+    source_id = _add_source(database_url, "one")
     file = tmp_path / "set.yaml"
     file.write_text(GOLDEN_YAML, encoding="utf-8")
 
     main(["load-golden", str(file), "--source", "repo"])
-    main(["load-golden", str(file), "--source", "repo"])
+    for selector in (str(source_id), "u", "one"):
+        main(["load-golden", str(file), "--source", selector])
 
-    first, second = capsys.readouterr().out.splitlines()
+    first, *repeated = capsys.readouterr().out.splitlines()
     assert first.startswith("small: 1 queries, loaded as evaluation set ")
-    assert second == first.replace("loaded", "unchanged")
+    assert first.endswith(f"for source {source_id} (u)")
+    assert repeated == [first.replace("loaded", "unchanged")] * 3
 
 
 def test_load_golden_explains_what_is_wrong(
@@ -117,8 +121,43 @@ def test_load_golden_explains_what_is_wrong(
 
     _add_source(database_url, "one")
     _add_source(database_url, "two")
-    with pytest.raises(SystemExit, match="more than one source"):
+    with pytest.raises(SystemExit, match=r"more than one source is named"):
         main(command)
+    with pytest.raises(SystemExit, match=r"more than one source has address"):
+        main([*command[:-1], "u"])
+
+
+def test_load_golden_uses_the_bundled_address_despite_a_name_collision(
+    database_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("RANKWISE_DATABASE_URL", database_url)
+    _execute(
+        database_url,
+        "INSERT INTO source (id, kind, uri, identity, name) VALUES "
+        "('dc0ebb10-3eb3-4d4e-ad4e-2acac7c12981', 'repo', 'https://example.com/resilience', "
+        "'https://example.com/resilience', 'resilience')",
+    )
+    file = tmp_path / "set.yaml"
+    file.write_text(GOLDEN_YAML, encoding="utf-8")
+    command = ["load-golden", str(file), "--source"]
+
+    with pytest.raises(SystemExit, match=r"the bundled source 'bundled:resilience' is missing"):
+        main([*command, "resilience"])
+    assert _execute(database_url, "SELECT source_id FROM eval_set") == []
+
+    main(["seed-demo"])
+    with pytest.raises(SystemExit, match=r"more than one source is named 'resilience'"):
+        main([*command, "resilience"])
+    main([*command, "bundled:resilience"])
+
+    assert capsys.readouterr().out.splitlines()[-1].endswith("(bundled:resilience)")
+    assert _execute(
+        database_url,
+        "SELECT source.uri FROM eval_set JOIN source ON source.id = eval_set.source_id",
+    ) == [("bundled:resilience",), ("bundled:resilience",)]
 
 
 def test_seeding_twice_adds_nothing(
