@@ -78,6 +78,9 @@ flowchart LR
   W -->|"/api"| A["api<br/>FastAPI, embedding model in the image"]
   M["migrate<br/>alembic upgrade head, then exits"] --> D[("db<br/>PostgreSQL 16 + pgvector")]
   A --> D
+  S["seed<br/>queues the demo corpus, then exits"] --> D
+  K["worker<br/>ingests queued sources"] --> D
+  K -->|"https"| G["public Git hosts"]
 ```
 
 Compose starts `db`, waits until it is healthy, runs `migrate`, and starts `api` only after the
@@ -85,6 +88,47 @@ migration succeeded. `web` waits for a healthy `api`. No container runs as root.
 
 `GET /api/health` answers 200 when the database answers and the embedding model is loaded. Otherwise
 it answers 503 with the same body, which names the part that failed.
+
+`seed` queues the bundled demo corpus after the migration, and `worker` starts after `seed`. Queueing
+it again on the next start is harmless: an unchanged source is not ingested twice.
+
+## Ingestion
+
+`POST /api/sources` only stores the request. The `worker` process does the work in four stages, which
+`GET /api/sources/{id}/status` reports: `fetch`, `parse`, `embed` and `store`.
+
+**Identity.** A source is unique by kind and identity, enforced by the database. The identity of a
+repository is its URL without `.git`, and that of a document is its file name. Submitting a source again
+re-ingests it. The worker compares a fingerprint of the content (commit SHA or file hash), the chunking
+settings and the model with the one stored next to the chunks, and stops there if they are equal.
+Otherwise it replaces all chunks of the source in one transaction, so a search sees the old or the new
+set. A failed update keeps the old chunks.
+
+**Queue.** The `source` row is the job. A worker claims it with `FOR UPDATE SKIP LOCKED` and writes a
+token and a lease, which it keeps extending. If the worker dies, the lease runs out and another worker
+starts over. After three attempts the source fails instead. Every write names the token, so a worker
+that lost its claim cannot overwrite newer work.
+
+**Code** is split by tree-sitter into one chunk per function, method and type. The text is always a
+run of whole source lines, including the comments and decorators directly above the symbol. A type
+chunk ends before its first method. Type aliases, constants and variables have no chunk of their own,
+and fields declared after the first method of a type are in no chunk. Files with syntax errors, files
+over 512 KiB, minified files and everything under `node_modules` or `vendor` are skipped and logged.
+
+**Truncation.** The embedding model reads 512 tokens. Longer chunks are stored and searched by keyword
+in full, but their vector covers the beginning only: 39 of the 1425 chunks of the demo corpus.
+
+### Untrusted input
+
+| Threat | Answer |
+| --- | --- |
+| Reaching internal services through a repository URL | Only `https` to a DNS name, no credentials. Every resolved address must be public, Git is pinned to the checked addresses and does not follow redirects |
+| Code execution through a repository | The commit is fetched into an empty bare repository and read from the object database. Nothing is checked out, so hooks, filters, submodules and symbolic links have no effect |
+| Huge repositories, or trees that repeat themselves | Limits on time, download size, tree entries, files and text |
+| Files that stall or crash a parser | Each file is parsed in a child process with a time and memory limit. The file is skipped and the process replaced |
+| Small files that expand | Limits on PDF pages, on the text repeated between chunks, and on chunks per source |
+| Large uploads | The body is counted while it arrives and refused at the limit |
+| Leaking internals | Only prepared messages reach the user. Causes go to the log |
 
 ## Embedding model
 
@@ -98,6 +142,7 @@ run time. The usage reporting built into ONNX Runtime is switched off.
 ```mermaid
 erDiagram
   source ||--o{ chunk : "is split into"
+  source ||--o| source_document : "was uploaded as"
   eval_set ||--o{ eval_query : contains
   eval_set ||--o{ experiment : "is measured by"
   experiment ||--o{ experiment_result : "aggregates per variant"
@@ -105,7 +150,9 @@ erDiagram
   eval_query ||--o{ experiment_query_result : "is scored in"
 ```
 
-- `source` carries the state of its latest ingestion: status, stage, progress and error.
+- `source` carries the state of its latest ingestion: status, stage, progress and error. It also holds
+  the claim of the worker and the fingerprint of the stored chunks.
+- `source_document` keeps the uploaded file, from which the source can be ingested again.
 - `chunk` is unique by source, chunk strategy and chunk key. `tsv` is a generated column in which the
   context header (weight A) outranks the text (weight B), with a GIN index. `embedding` has an HNSW
   index for cosine distance.
