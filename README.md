@@ -87,6 +87,8 @@ is missing. `uv run pytest tests/unit` needs neither the database nor the model.
 | `RANKWISE_CHUNK_MAX_CHARS`        | Largest prose chunk, 1800 by default                  |
 | `RANKWISE_CHUNK_OVERLAP`          | Characters shared by neighbouring prose chunks, 200   |
 | `RANKWISE_MAX_UPLOAD_BYTES`       | Largest document, 20 MiB by default                   |
+| `RANKWISE_MAX_UNFINISHED_JOBS`    | Sources that may wait or run at a time, 100           |
+| `RANKWISE_MAX_STORED_UPLOAD_BYTES`| Space for all stored documents, 1 GiB by default      |
 
 The limits on repositories and the worker settings are in
 [`config.py`](backend/src/rankwise/config.py).

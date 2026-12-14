@@ -101,35 +101,54 @@ it again on the next start is harmless: an unchanged source is not ingested twic
 
 **Identity.** A source is unique by kind and identity, enforced by the database. The identity of a
 repository is its URL without `.git`, and that of a document is its file name. Submitting a source again
-re-ingests it. The worker compares a fingerprint of the content (commit SHA or file hash), the chunking
-settings and the model with the one stored next to the chunks, and stops there if they are equal.
-Otherwise it replaces all chunks of the source in one transaction, so a search sees the old or the new
-set. A failed update keeps the old chunks.
+re-ingests it. The worker compares a fingerprint of the content (commit SHA or file hash), the settings
+and versions that shape the chunks, and the model with the one stored next to the chunks, and stops
+there if they are equal. Otherwise it replaces all chunks of the source in one transaction, so a search
+sees the old or the new set. A failed update keeps the old chunks.
 
 **Queue.** The `source` row is the job. A worker claims it with `FOR UPDATE SKIP LOCKED` and writes a
 token and a lease, which it keeps extending. If the worker dies, the lease runs out and another worker
 starts over. After three attempts the source fails instead. Every write names the token, so a worker
-that lost its claim cannot overwrite newer work.
+that lost its claim cannot overwrite newer work. A source that is submitted again while it runs gets
+exactly one more run afterwards, because the current one may have looked at the repository too early.
+
+**Admission.** `POST /api/sources` answers 429 while 100 sources are unfinished, and 507 when the stored
+uploads would exceed 1 GiB. Submissions take turns on a database lock, so concurrent ones cannot pass
+the limits together. The file of a failed upload is deleted.
+
+**Interrupted files.** A file that runs into the time limit, or whose parser process dies, may only have
+met a busy machine. It is tried up to three times. If a repository file still fails, the source becomes
+`ready` with what could be indexed, `error` says that it is incomplete, and submitting the same commit
+again processes it again.
 
 **Code** is split by tree-sitter into one chunk per function, method and type. The text is always a
 run of whole source lines, including the comments and decorators directly above the symbol. A type
 chunk ends before its first method. Type aliases, constants and variables have no chunk of their own,
-and fields declared after the first method of a type are in no chunk. Files with syntax errors, files
+and fields declared after the first method of a type are in no chunk. A `~` in a member name is doubled
+in its key, which keeps `"run~2"` apart from the second `run`. Files with syntax errors, files
 over 512 KiB, minified files and everything under `node_modules` or `vendor` are skipped and logged.
 
 **Truncation.** The embedding model reads 512 tokens. Longer chunks are stored and searched by keyword
 in full, but their vector covers the beginning only: 39 of the 1425 chunks of the demo corpus.
 
+**Memory.** ONNX Runtime keeps the memory of its largest batch, so batches are limited to 2048 tokens
+including padding. The worker peaks at about 550 MiB
+on the demo corpus. With files built to exhaust the parser process it reached 1.6 GiB, which the 2 GiB
+limit of its container allows for.
+
 ### Untrusted input
 
 | Threat | Answer |
 | --- | --- |
-| Reaching internal services through a repository URL | Only `https` to a DNS name, no credentials. Every resolved address must be public, Git is pinned to the checked addresses and does not follow redirects |
+| Reaching internal services through a repository URL | Only `https` to a DNS name, no credentials. Every resolved address must be public, and Git is pinned to the checked addresses |
+| A Git server that sends the client elsewhere | No redirects, and every origin but the approved one goes through a proxy that does not exist. This also stops packfile URIs, which Git follows even if it never offered to |
 | Code execution through a repository | The commit is fetched into an empty bare repository and read from the object database. Nothing is checked out, so hooks, filters, submodules and symbolic links have no effect |
-| Huge repositories, or trees that repeat themselves | Limits on time, download size, tree entries, files and text |
-| Files that stall or crash a parser | Each file is parsed in a child process with a time and memory limit. The file is skipped and the process replaced |
+| Huge repositories, or trees that repeat themselves | Limits on time, download size, tree entries, files and text. On Linux, the memory and file size of each Git process are limited by the system |
+| Files that stall or crash a parser | Each file is parsed in a child process with a memory limit and one deadline from sending the file to the last byte of the reply |
+| Files that take the parser over | The process has no credentials, cannot read those of the worker, and cannot start processes or write files. Its replies are JSON that is limited in size and checked field by field. It does still have network access |
 | Small files that expand | Limits on PDF pages, on the text repeated between chunks, and on chunks per source |
-| Large uploads | The body is counted while it arrives and refused at the limit |
+| Large or many uploads | The body is counted while it arrives and refused at the limit. The queue and the stored bytes are limited |
+| A worker that takes the machine down | Compose limits its memory, its processes and its `/tmp` |
 | Leaking internals | Only prepared messages reach the user. Causes go to the log |
 
 ## Embedding model
