@@ -1,0 +1,2 @@
+# Upstream files must stay byte-identical: no line-ending conversion in either direction.
+* -text
