@@ -257,7 +257,8 @@ class RemoteRepository:
                 if violation := self._violation():
                     raise IngestError(violation)
                 raise _GitFailedError(
-                    f"git {arguments[0]} exited with {status}: {errors.read_text()}"
+                    f"git {arguments[0]} exited with {status}: "
+                    f"{_without_address(errors.read_text(), self._remote.url)}"
                 )
 
     def _limited_git(self) -> list[str]:
@@ -298,6 +299,14 @@ class RemoteRepository:
             "GIT_TERMINAL_PROMPT": "0",
             "GIT_CEILING_DIRECTORIES": str(self._directory.parent),
         }
+
+
+def _without_address(text: str, url: str) -> str:
+    """What Git itself said, fit for a log: no URL, no host and nothing that the server wrote."""
+    lines = [line for line in text.splitlines() if not line.startswith("remote:")]
+    text = re.sub(r"\w+://[^\s']+", "<url>", "\n".join(lines))
+    host = urlsplit(url).hostname
+    return text.replace(host, "<host>") if host else text
 
 
 def _only_origin(url: str) -> dict[str, str]:

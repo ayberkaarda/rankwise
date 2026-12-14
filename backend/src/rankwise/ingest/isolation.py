@@ -131,14 +131,14 @@ class IsolatedChunker:
                 child.requests.flush()
                 result = self._receive(child, path)
             except wire.ProtocolError:
-                self._reject_process(path)
+                self._reject_process()
             except (OSError, ValueError, EOFError) as error:
                 # A ValueError comes from a pipe that `close` has closed.
                 self.close()
                 if deadline.expired:
-                    logger.warning("chunking %r was stopped after %g s", path, self._timeout)
+                    logger.warning("chunking a file was stopped after %g s", self._timeout)
                     raise InterruptedFileError("The file took too long to process") from None
-                logger.warning("the parser process failed on %r: %s", path, error)
+                logger.warning("the parser process failed on a file: %s", error)
                 raise InterruptedFileError(_UNUSABLE) from None
             except UnusableFileError:
                 if deadline.expired:
@@ -163,7 +163,7 @@ class IsolatedChunker:
                         or size > self._options.max_output_bytes
                         or not reply.key.startswith(f"{path}#")
                     ):
-                        self._reject_process(path)
+                        self._reject_process()
                     chunks.append(
                         ChunkDraft(
                             key=reply.key,
@@ -181,16 +181,16 @@ class IsolatedChunker:
                     return ChunkedFile(chunks, reply.oversized, size)
                 case wire.Rejected():
                     if reply.cause:
-                        logger.warning("chunking %r raised %s", path, reply.cause)
+                        logger.warning("chunking a file raised %s", reply.cause)
                     if reply.message == EXHAUSTED:
                         # What is left of its memory may not be enough for the next file.
                         self.close()
                     raise UnusableFileError(reply.message)
                 case _:
-                    self._reject_process(path)
+                    self._reject_process()
 
-    def _reject_process(self, path: str) -> NoReturn:
-        logger.error("the parser process broke the protocol on %r", path)
+    def _reject_process(self) -> NoReturn:
+        logger.error("the parser process broke the protocol")
         self.close()
         raise UnusableFileError(_UNUSABLE)
 

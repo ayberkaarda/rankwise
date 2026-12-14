@@ -2,13 +2,13 @@
 
 import argparse
 import asyncio
-import logging
 import sys
 from collections.abc import Coroutine, Sequence
 from typing import Any
 
 from rankwise.config import Settings
 from rankwise.db.session import create_engine, create_session_factory
+from rankwise.telemetry import configure_logging
 
 
 async def _seed_demo(settings: Settings) -> None:
@@ -51,7 +51,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
     command: str = parser.parse_args(arguments).command
 
     settings = Settings()
-    logging.basicConfig(level=settings.log_level, format="%(levelname)s [%(name)s] %(message)s")
+    configure_logging(f"rankwise-{command}", settings.log_level)
     _run(_COMMANDS[command](settings))
 
 

@@ -12,6 +12,7 @@ from rankwise.embedding.check import check_inference
 from rankwise.embedding.onnx import OnnxEmbedder
 from rankwise.ingest.pipeline import Pipeline
 from rankwise.ingest.queue import JobQueue
+from rankwise.telemetry import telemetry
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +60,8 @@ async def run_worker(settings: Settings) -> None:
             settings.worker_max_attempts,
         )
         logger.info("worker ready")
-        await work(queue, Pipeline(settings, queue, embedder), settings.worker_poll_seconds)
+        async with telemetry("rankwise-worker"):
+            await work(queue, Pipeline(settings, queue, embedder), settings.worker_poll_seconds)
     except asyncio.CancelledError:
         logger.info("worker stopped")
     finally:
