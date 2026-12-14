@@ -18,6 +18,7 @@ from rankwise.ingest.queue import JobQueue
 from rankwise.telemetry import telemetry
 
 logger = logging.getLogger(__name__)
+_MAX_CONSECUTIVE_INGESTIONS = 3
 
 
 type Step = Callable[[], Awaitable[bool]]
@@ -43,22 +44,32 @@ def experiment_step(queue: ExperimentQueue, runner: ExperimentRunner) -> Step:
     return step
 
 
-async def _work_once(steps: Sequence[Step]) -> bool:
-    for step in steps:
-        if await step():
-            return True
-    return False
+async def _work_once(steps: Sequence[Step], consecutive_ingestions: int) -> int | None:
+    """Return the new ingestion streak, or None when both queues are idle."""
+    order: Sequence[int] = range(len(steps))
+    if len(steps) > 1 and consecutive_ingestions >= _MAX_CONSECUTIVE_INGESTIONS:
+        order = (1, 0, *order[2:])
+        consecutive_ingestions = 0
+    for index in order:
+        if await steps[index]():
+            return consecutive_ingestions + 1 if index == 0 else 0
+    return None
 
 
 async def work(steps: Sequence[Step], poll_seconds: float) -> None:
-    """Process the queues for ever, always the first one that has a job.
+    """Prefer ingestion, giving claimable experiments a turn after three ingestions.
 
-    A step does one job and says whether there was any. A database outage is waited out.
+    The first step ingests and the second measures. Each does one job and reports whether it did.
+    A database outage is waited out.
     """
+    consecutive_ingestions = 0
     while True:
         try:
-            if await _work_once(steps):
+            streak = await _work_once(steps, consecutive_ingestions)
+            if streak is not None:
+                consecutive_ingestions = streak
                 continue
+            consecutive_ingestions = 0
         except Exception:
             logger.exception("the worker could not use the database")
         await asyncio.sleep(poll_seconds)

@@ -22,13 +22,14 @@ async def _seed_demo(settings: Settings) -> None:
     engine = create_engine(settings.database_url)
     try:
         async with create_session_factory(engine).begin() as session:
-            lines = await seed_demo(session, golden)
+            lines = await seed_demo(session, settings, golden)
     finally:
         await engine.dispose()
     print("\n".join(lines))
 
 
 async def _load_golden(settings: Settings, file: Path, source: str) -> None:
+    from rankwise.db.models import Source
     from rankwise.evaluation.golden import GoldenSetError
     from rankwise.evaluation.sets import SourceNameError, find_source, import_golden
 
@@ -36,13 +37,19 @@ async def _load_golden(settings: Settings, file: Path, source: str) -> None:
     engine = create_engine(settings.database_url)
     try:
         async with create_session_factory(engine).begin() as session:
-            imported = await import_golden(session, golden, await find_source(session, source))
+            source_id = await find_source(session, source)
+            chosen = await session.get_one(Source, source_id)
+            address = chosen.uri
+            imported = await import_golden(session, golden, source_id)
     except (GoldenSetError, SourceNameError) as error:
         sys.exit(f"{file}: {error}")
     finally:
         await engine.dispose()
     state = "loaded" if imported.created else "unchanged"
-    print(f"{golden.name}: {len(golden.queries)} queries, {state} as evaluation set {imported.id}")
+    print(
+        f"{golden.name}: {len(golden.queries)} queries, {state} as evaluation set {imported.id} "
+        f"for source {source_id} ({address})"
+    )
 
 
 def _read_golden(file: Path) -> "GoldenSet":
@@ -96,7 +103,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
     )
     load = commands.add_parser("load-golden", help="store a golden set for a source")
     load.add_argument("file", type=Path, help="YAML file, see demo/golden/README.md")
-    load.add_argument("--source", required=True, help="name of the source with the relevant chunks")
+    load.add_argument("--source", required=True, help="source ID, address or unambiguous name")
     options = parser.parse_args(arguments)
 
     settings = Settings()

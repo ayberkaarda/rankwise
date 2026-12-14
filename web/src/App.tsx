@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Link, Route, Switch } from 'wouter';
+import { Link, Route, Switch, useLocation } from 'wouter';
 
 import { PageBoundary } from './components/PageBoundary';
 import { Shell } from './components/Shell';
@@ -21,17 +21,17 @@ const SourcesPage = lazy(() =>
 );
 
 export function App() {
+  const [path] = useLocation();
   return (
     <Shell>
-      <PageBoundary>
+      {/* The key gives the next page a fresh start after one that could not be drawn. */}
+      <PageBoundary key={path}>
         <Suspense fallback={null}>
           <Switch>
             <Route path="/" component={SearchPage} />
             <Route path="/experiments" component={ExperimentsPage} />
             <Route path="/experiments/new" component={NewExperimentPage} />
-            <Route path="/experiments/:id">
-              {({ id }) => <ExperimentPage key={id} id={decodeURIComponent(id)} />}
-            </Route>
+            <Route path="/experiments/:id">{({ id }) => <ExperimentPage key={id} id={id} />}</Route>
             <Route path="/sources" component={SourcesPage} />
             <Route component={NotFound} />
           </Switch>

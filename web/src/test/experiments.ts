@@ -1,5 +1,13 @@
+import * as v from 'valibot';
+
 import type { NewExperiment } from '../api/client';
-import type { Experiment, ExperimentSummary, VariantConfig } from '../api/schemas';
+import {
+  type Experiment,
+  type ExperimentBody,
+  experimentSchema,
+  type ExperimentSummary,
+  type VariantConfig,
+} from '../api/schemas';
 
 /**
  * Invented experiments for tests. Ranks come from a fixed random sequence, and every metric, mean and
@@ -83,6 +91,17 @@ function randomSequence(seed: number): () => number {
 /** The source of the query set, by the id that the mock API gives it. */
 export const SOURCE = '0b6f3c52-5f0e-4d53-9a39-8d4f6ad0c001';
 
+/** The ids of the sample experiments. The app only asks for ids that have the form of one. */
+export const IDS = {
+  helps: '7d1f4a60-0000-4000-8000-000000000001',
+  hurts: '7d1f4a60-0000-4000-8000-000000000002',
+  same: '7d1f4a60-0000-4000-8000-000000000003',
+  running: '7d1f4a60-0000-4000-8000-000000000004',
+  failed: '7d1f4a60-0000-4000-8000-000000000005',
+  exact: '7d1f4a60-0000-4000-8000-000000000006',
+  unknown: '7d1f4a60-0000-4000-8000-00000000ffff',
+};
+
 /** One pass scores a ranking and the others measure its time. */
 const PASSES = 5;
 
@@ -152,7 +171,7 @@ export function finishedExperiment(
   blend: Blend,
   labels: readonly string[] = Object.keys(CONFIGS),
   seed = 58,
-): Experiment {
+): ExperimentBody {
   const random = randomSequence(seed);
   const pick = (first: number): Rank => {
     const roll = random();
@@ -212,7 +231,7 @@ export function finishedExperiment(
     .sort((a, b) => quality(b) - quality(a))[0];
 
   return {
-    id: `exp-${blend}`,
+    id: IDS[blend],
     name: 'RRF against weighted fusion',
     status: 'done',
     error: null,
@@ -285,8 +304,8 @@ function unfinished(
   id: string,
   name: string,
   labels: readonly string[],
-  rest: Partial<Experiment>,
-): Experiment {
+  rest: Partial<ExperimentBody>,
+): ExperimentBody {
   return {
     id,
     name,
@@ -314,17 +333,65 @@ function unfinished(
   };
 }
 
+/** Settings and a query that only survive when nothing on the way to Search rounds or decodes them. */
+function exactExperiment(): ExperimentBody {
+  const base = finishedExperiment('same', ['Keyword', 'Vector', 'Hybrid 0.7']);
+  return {
+    ...base,
+    id: IDS.exact,
+    name: 'A trace of vector',
+    created_at: at(4, 10, 0),
+    variants: base.variants.map((variant) =>
+      variant.config.fusion === 'weighted'
+        ? { ...variant, config: { ...variant.config, alpha: 0.003 } }
+        : variant,
+    ),
+    per_query: base.per_query?.map((query, index) =>
+      index === 0 ? { ...query, query: 'HTTP status for %2F' } : query,
+    ),
+  };
+}
+
+/** The same body with other labels, also ones that a plain object would lose. */
+export function relabel(body: ExperimentBody, labels: Record<string, string>): ExperimentBody {
+  const rename = (label: string) => labels[label] ?? label;
+  // A null prototype keeps `__proto__` as an ordinary key, as JSON.parse does.
+  const keys = <Score>(scores: Record<string, Score>) => {
+    const renamed = Object.create(null) as Record<string, Score>;
+    for (const [label, score] of Object.entries(scores)) renamed[rename(label)] = score;
+    return renamed;
+  };
+  return {
+    ...body,
+    variants: body.variants.map((variant) => ({
+      ...variant,
+      label: rename(variant.label),
+      comparison: variant.comparison && {
+        ...variant.comparison,
+        baseline: rename(variant.comparison.baseline),
+      },
+    })),
+    per_query: body.per_query?.map((row) => ({ ...row, by_variant: keys(row.by_variant) })),
+    by_category: body.by_category?.map((row) => ({ ...row, by_variant: keys(row.by_variant) })),
+  };
+}
+
+/** What the app makes of a body that the server sent. */
+export function parsed(body: ExperimentBody): Experiment {
+  return v.parse(experimentSchema, JSON.parse(JSON.stringify(body)));
+}
+
 const THREE = ['Keyword', 'Vector', 'Hybrid RRF'];
 
-export function sampleExperiments(): Experiment[] {
+export function sampleExperiments(): ExperimentBody[] {
   return [
-    unfinished('exp-running', 'Fusion strategies', THREE, {
+    unfinished(IDS.running, 'Fusion strategies', THREE, {
       status: 'running',
       progress: { done: 300, total: 720 },
     }),
     finishedExperiment('helps'),
     { ...finishedExperiment('hurts'), name: 'The same on other data', created_at: at(1, 17, 48) },
-    unfinished('exp-failed', 'Candidate depth', THREE, {
+    unfinished(IDS.failed, 'Candidate depth', THREE, {
       status: 'failed',
       error: 'The source has no chunk "src/courier/retry.py#backoff", which 2 queries need.',
       created_at: at(2, 16, 31),
@@ -334,10 +401,11 @@ export function sampleExperiments(): Experiment[] {
       name: 'First baseline',
       created_at: at(3, 9, 12),
     },
+    exactExperiment(),
   ];
 }
 
-export function summarise(experiment: Experiment): ExperimentSummary {
+export function summarise(experiment: ExperimentBody): ExperimentSummary {
   const [best] = experiment.variants
     .flatMap(({ label, metrics }) => (metrics ? [{ label, 'ndcg@10': metrics['ndcg@10'] }] : []))
     .sort((a, b) => b['ndcg@10'] - a['ndcg@10']);
@@ -353,7 +421,7 @@ export function summarise(experiment: Experiment): ExperimentSummary {
 }
 
 /** What the server makes of a submitted experiment: a queued one without results. */
-export function queued(id: string, { name, variants }: NewExperiment): Experiment {
+export function queued(id: string, { name, variants }: NewExperiment): ExperimentBody {
   const experiment = unfinished(id, name, [], { created_at: new Date().toISOString() });
   return {
     ...experiment,

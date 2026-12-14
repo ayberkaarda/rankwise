@@ -2,6 +2,9 @@
 * text=auto eol=lf
 *.sh text eol=lf
 
+# Published files, whose checksums are tested.
+backend/src/rankwise/api/static/swagger-ui/** -text linguist-vendored
+
 *.png binary
 *.gif binary
 *.pdf binary

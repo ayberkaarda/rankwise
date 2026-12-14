@@ -10,6 +10,7 @@ from rankwise.api import docs
 from rankwise.api.errors import install_error_handlers
 from rankwise.api.queue_depth import report_queue_depth
 from rankwise.api.routers import eval_sets, experiments, health, search, sources
+from rankwise.api.security import RequestSecurityMiddleware
 from rankwise.api.uploads import UploadSlots
 from rankwise.config import Settings
 from rankwise.db.session import create_engine, create_session_factory
@@ -75,6 +76,7 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
         telemetry=telemetry.FASTAPI_TELEMETRY,
     )
     install_error_handlers(app)
+    app.add_middleware(RequestSecurityMiddleware, allowed_hosts=settings.allowed_hosts)
     app.add_middleware(telemetry.TelemetryMiddleware)
     app.include_router(health.router, prefix="/api")
     app.include_router(sources.router, prefix="/api")

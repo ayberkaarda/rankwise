@@ -56,7 +56,7 @@ async def test_a_search_is_one_trace_with_a_span_per_stage(
 
     async with (
         app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app), base_url="http://test") as client,
+        AsyncClient(transport=ASGITransport(app), base_url="http://localhost") as client,
     ):
         response = await client.get("/api/search", params={"q": SECRET, "mode": mode})
 
@@ -97,7 +97,7 @@ async def test_a_search_that_is_too_slow_counts_as_a_timeout(
 
     async with (
         app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app), base_url="http://test") as client,
+        AsyncClient(transport=ASGITransport(app), base_url="http://localhost") as client,
     ):
         response = await client.get("/api/search", params={"q": SECRET})
 

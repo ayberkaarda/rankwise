@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useSearch } from 'wouter';
+import { useLocation } from 'wouter';
+// The router's own version decodes the string once, and reading the parameters would do it again.
+import { useSearch } from 'wouter/use-browser-location';
 
 import type { SearchResponse } from '../api/schemas';
-import { plural } from '../lib/format';
+import { plural, sharePercent } from '../lib/format';
 import { useDelayed } from '../lib/useDelayed';
 import { scaleNote, scaleOf } from './explain';
 import { parseParams, searchHref, type SearchParams } from './params';
@@ -10,7 +12,6 @@ import { Rail } from './Rail';
 import { RerankMotion } from './rerankMotion';
 import { ResultList } from './ResultList';
 import { SearchControls } from './SearchControls';
-import { loadTokenizer } from './snippet/useTokens';
 import { BeforeFirstQuery, FirstLoad, NoResults, NothingIndexed, SearchError } from './states';
 import { useSearchableSources } from './useSearchableSources';
 import { type Gesture, NO_GESTURE, useSearchResults } from './useSearchResults';
@@ -36,10 +37,6 @@ export function SearchPage() {
   useEffect(() => {
     document.title = params.q ? `${params.q} - Rankwise` : 'Rankwise';
   }, [params.q]);
-
-  useEffect(() => {
-    void loadTokenizer();
-  }, []);
 
   function change(next: Partial<SearchParams>, gesture: Gesture = NO_GESTURE) {
     gestureRef.current = gesture;
@@ -109,7 +106,7 @@ function describe(response: SearchResponse): string {
   let how: string = mode;
   if (fusion === 'rrf') how = 'RRF';
   if (response.fusion === 'weighted') {
-    how = `weighted fusion, vector ${Math.round(response.alpha * 100)}%`;
+    how = `weighted fusion, vector ${sharePercent(response.alpha)}`;
   }
   return `${count} for ${query}, ranked by ${how}`;
 }

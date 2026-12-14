@@ -13,13 +13,13 @@ from rankwise import telemetry
 logger = logging.getLogger(__name__)
 
 
-def _error_response(status_code: int, code: str, message: str) -> JSONResponse:
+def error_response(status_code: int, code: str, message: str) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status_code=status_code)
 
 
 async def _handle_http_error(_request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, HTTPException)  # noqa: S101 - guaranteed by the registration below
-    response = _error_response(
+    response = error_response(
         exc.status_code, HTTPStatus(exc.status_code).name.lower(), str(exc.detail)
     )
     response.headers.update(exc.headers or {})
@@ -31,13 +31,13 @@ async def _handle_validation_error(_request: Request, exc: Exception) -> JSONRes
     message = "; ".join(
         f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}" for error in exc.errors()
     )
-    return _error_response(HTTPStatus.UNPROCESSABLE_ENTITY, "validation_error", message)
+    return error_response(HTTPStatus.UNPROCESSABLE_ENTITY, "validation_error", message)
 
 
 async def _handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
     with telemetry.request_span(request.scope):
         logger.error("unhandled error", exc_info=exc)
-    return _error_response(
+    return error_response(
         HTTPStatus.INTERNAL_SERVER_ERROR, "internal_error", "Internal server error"
     )
 

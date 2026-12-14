@@ -19,6 +19,7 @@ WITHOUT_EFFECT = {
     "embedding_model_dir",
     "health_timeout_seconds",
     "log_level",
+    "allowed_hosts",
     "max_upload_bytes",
     "max_unfinished_jobs",
     "max_stored_upload_bytes",

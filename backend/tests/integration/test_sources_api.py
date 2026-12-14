@@ -3,6 +3,7 @@ from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient, Response
@@ -28,7 +29,7 @@ async def _connect(settings: Settings) -> AsyncIterator[AsyncClient]:
     app = create_app(settings, embedder=HashEmbedder())
     async with (
         app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app), base_url="http://test") as client,
+        AsyncClient(transport=ASGITransport(app), base_url="http://localhost") as client,
     ):
         yield client
 
@@ -50,6 +51,23 @@ async def _work_once(settings: Settings) -> None:
 
 async def _upload(client: AsyncClient, name: str, content: bytes) -> Response:
     return await client.post("/api/sources", files={"file": (name, content)})
+
+
+async def test_cross_site_upload_leaves_the_sources_unchanged(client: AsyncClient) -> None:
+    files = {"file": ("notes.md", b"# Notes\n\nText.\n")}
+    response = await client.post(
+        "/api/sources",
+        files=files,
+        headers={"Origin": "http://other.example", "Sec-Fetch-Site": "cross-site"},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "cross_site_request"
+    assert (await client.get("/api/sources")).json() == {"items": []}
+    accepted = await client.post(
+        "/api/sources", files=files, headers={"Origin": "http://localhost"}
+    )
+    assert accepted.status_code == 202
 
 
 async def test_repository_submission(client: AsyncClient) -> None:
@@ -379,21 +397,34 @@ async def test_a_source_stays_searchable_while_it_is_updated_and_after_a_failed_
     assert await found() == ["new"]
 
 
-def test_seeding_again_leaves_no_gap(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Compose seeds on every start."""
+def test_seeding_again_leaves_an_unchanged_corpus_alone(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Compose seeds on every start. A queued source would interrupt a running experiment."""
+    corpus = Path(__file__).parents[3] / "demo" / "corpus"
     monkeypatch.setenv("RANKWISE_DATABASE_URL", settings.database_url)
+    monkeypatch.setenv("RANKWISE_DEMO_CORPUS_DIR", str(corpus))
     main(["seed-demo"])
 
     async def ingest() -> None:
-        corpus = Path(__file__).parents[3] / "demo" / "corpus"
         await _work_once(settings.model_copy(update={"demo_corpus_dir": corpus}))
 
-    async def count() -> int:
+    async def read() -> Any:
         async with _connect(settings) as client:
-            body = (await client.get("/api/search", params={"q": "jitter"})).json()
-        return len(body["results"])
+            return (await client.get("/api/sources")).json()["items"]
 
     asyncio.run(ingest(), loop_factory=asyncio.SelectorEventLoop)
-    assert asyncio.run(count(), loop_factory=asyncio.SelectorEventLoop) == 10
+    (before,) = asyncio.run(read(), loop_factory=asyncio.SelectorEventLoop)
+    capsys.readouterr()
+
     main(["seed-demo"])
-    assert asyncio.run(count(), loop_factory=asyncio.SelectorEventLoop) == 10
+
+    assert before["status"] == "ready"
+    assert asyncio.run(read(), loop_factory=asyncio.SelectorEventLoop) == [before]
+    assert capsys.readouterr().out.startswith(f"resilience: ready as source {before['id']}")
+
+    # Other settings give other chunks, so this is a change.
+    monkeypatch.setenv("RANKWISE_CHUNK_MAX_CHARS", "1000")
+    main(["seed-demo"])
+    (after,) = asyncio.run(read(), loop_factory=asyncio.SelectorEventLoop)
+    assert (after["status"], after["chunk_count"]) == ("queued", before["chunk_count"])

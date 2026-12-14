@@ -117,11 +117,17 @@ owner and removes the fixed password of that version.
 | `observability` | `otel-collector`, `prometheus`, `tempo`, `grafana`, `gateway-ops` | no |
 | `outside` | `worker`, both gateways, which cannot reach each other here | yes |
 
-Docker publishes no ports from networks without a way out, so the two gateways do it for all. They pass TCP
-connections on and listen in `outside` only, so nobody gets from one network to another through them. Two
+Docker publishes no ports from networks without a way out, so the two gateways do it for all. They listen
+in `outside` only and relay TCP for the web, API and PostgreSQL ports and HTTP for the observability ports. Two
 things stay open. The collector and the database can reach each other. And on Docker Desktop, the worker can
 use its way out to reach the ports on the host. `scripts/check-isolation.sh` tries all of this on a running
 stack.
+
+**Security.** When an authenticated reverse proxy terminates TLS, have it send a loopback `Host` such as
+`127.0.0.1:5480` to the bundled nginx and preserve the browser's `Sec-Fetch-Site` and `Origin` headers.
+The API accepts writes marked `same-origin` or `none` through that proxy. Without `Sec-Fetch-Site`, a
+supplied `Origin` must match the forwarded `Host` name and port, so serving those requests on a public
+hostname requires passing that name with its explicit HTTPS port and allowing it in nginx and the API.
 
 `GET /api/health` answers 200 when the database is at the migration this code was built for and the
 embedding model passed a real inference at startup. Otherwise it answers 503. That response
@@ -129,9 +135,9 @@ deliberately keeps the health body instead of the `{"error": ...}` format of eve
 because the body names the part that failed.
 
 `seed` queues the bundled demo corpus after the migration, stores its golden set and queues one
-experiment over the default variants. `worker` starts after `seed`. Seeding again on the next start is
-harmless: an unchanged source is not ingested twice, an unchanged golden set is not stored twice, and
-the experiment is queued once per version of the golden set.
+experiment over the default variants. `worker` starts after `seed`. Seeding again on the next start does
+nothing as long as the corpus, the chunking settings and the golden set are the same. The experiment is
+queued once per version of the golden set.
 
 ## Ingestion
 
@@ -192,7 +198,7 @@ limit of its container allows for.
 | An index that fills the disk | All sources together have a budget of chunks and of text. A source that does not fit fails and keeps its earlier version |
 | Requests that keep the database busy | Every statement of a request has a time limit |
 | A worker that takes the machine down | Compose limits its memory, its processes and its `/tmp` |
-| Leaking internals | Only prepared messages reach the user. Causes go to the log |
+| Leaking internals | Only prepared messages reach the user. Git failure logs contain the subcommand and exit status only |
 | Queries and documents in logs | nginx logs requests without their query, and nothing in its error log, because each of its messages about a request quotes the query. The status of the API is in the access log instead |
 | Foreign code in the API reference | Swagger UI is part of the repository and served by the API, under a policy that allows scripts from this origin only |
 | Images that change under the same tag | Every image is pinned by its digest, and CI fails if one is not |
@@ -204,11 +210,11 @@ its deadline, but could read the files of the user and use the network.
 
 ## Evaluation
 
-`rankwise load-golden <file> --source <name>` stores a golden set, which belongs to one source. A stored
+`rankwise load-golden <file> --source <id|address|name>` stores a golden set and prints the chosen source. A stored
 set never changes. Loading another version of the file adds a new set and retires the old one, so that
 finished experiments keep the labels they were measured with. `POST /api/experiments` queues a run of one
-set over up to twelve variants, and the worker executes it after all waiting ingestions. If a source is
-submitted during a run, the experiment steps aside within about a second, drops what it has and starts over
+set over up to twelve variants, and the worker gives a claimable experiment a turn after at most three ingestions. If an ingestion is
+waiting during a run, the experiment steps aside within about a second, drops what it has and starts over
 after the ingestion. It does so twice at most. The third attempt runs to its end, and ingestions wait for it.
 
 **Before the run.** The source must be completely ingested, with the settings and the model that the
@@ -221,14 +227,23 @@ results. The same index, code and variants always give the same numbers. An inde
 approximate, and building it again can change a few results.
 
 **Latency.** The quality pass also warms the caches. Five more passes measure the total time of the search
-service, without HTTP. All searches run one after another, and the variants take turns in a rotating
-order, so a disturbance of the machine hits all of them. The percentiles cover all measurements of a
-variant. They depend on the machine and on what else it does.
+service, without HTTP. All searches run one after another, and each query goes through all variants before
+the next one. A search can profit from pages that the one before it has read, so the order follows a
+balanced Latin square: over the timing passes, every variant takes each place and follows each other variant
+about equally often. With the six demo variants and 53 queries that is 44 or 45 times each, and none follows
+the same one twice on the same query. The order is fixed, not random. The percentiles cover all measurements of a variant. They
+depend on the machine and on what else it does.
 
 **Comparison.** Each variant is compared with the best single mode, keyword or vector, by the mean
 difference in nDCG@10 over the same queries. A paired bootstrap with a fixed seed gives the 95% interval.
-Only an interval without zero supports saying that one is better. The intervals are per comparison and
-not adjusted for comparing several variants.
+Only an interval without zero supports saying that one is better. A set with a single query gets the
+difference without an interval, because one query says nothing about how much queries differ. The intervals
+are per comparison and not adjusted for comparing several variants.
+
+The best single mode is chosen on the same queries that it is then compared on. That favours the baseline:
+part of its lead over the other single mode can be luck, so the difference to a hybrid variant tends to come
+out too small, not too large. The interval does not contain the uncertainty of that choice. If keyword and
+vector score about the same, look at both. The method was fixed before the first result and stays as it is.
 
 **Interruptions.** Results are stored in one transaction at the end, together with the status. A worker
 that dies leaves nothing behind, and the next one starts over. If the source gets other content in the
@@ -240,7 +255,10 @@ checked after every pass and, with the source locked, when the results are store
 the versions of the database and the code, a digest of the code, and the processor. The detail response
 has it as `provenance`.
 
-Run one worker only while experiments matter. Another one would compete with the searches.
+**One worker.** Run a single worker while an experiment measures, as the Compose file does. Nothing enforces
+it. A second one could ingest a source or run another experiment at the same time, which takes processor time
+and changes the index that all sources share. The quality scores would hardly change, but the latencies would
+no longer mean anything.
 
 ## Embedding model
 

@@ -122,6 +122,8 @@ jobs:
         run: bash scripts/smoke.sh
       - name: Check what the services cannot do
         run: bash scripts/check-isolation.sh
+      - name: Refuse unknown host names
+        run: sh deploy/gateway/test-hosts.sh
       - name: Show container logs
         if: failure()
         run: |

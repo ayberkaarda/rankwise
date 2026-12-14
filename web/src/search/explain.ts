@@ -104,6 +104,12 @@ function leadFor(keyword: number, vector: number, close: boolean): string {
   return keyword > vector ? 'Keyword added more.' : 'Vector added more.';
 }
 
+/** Two decimals, or four for a weight that two would change. */
+function formatWeight(weight: number): string {
+  const short = weight.toFixed(2);
+  return Math.abs(Number(short) - weight) < 1e-9 ? short : weight.toFixed(4);
+}
+
 /** The sum behind a fused score, written out with the numbers of this result. */
 export function arithmetic(explain: Explain, scale: Exclude<Scale, { kind: 'single' }>): string {
   const sides: readonly Side[] = ['keyword', 'vector'];
@@ -112,7 +118,7 @@ export function arithmetic(explain: Explain, scale: Exclude<Scale, { kind: 'sing
     if (scale.kind === 'rrf') return hit ? `1/(${scale.rrfK} + ${hit.rank})` : '0';
     const weight = scale.weight[side];
     const normalised = weight > 0 ? contributionOf(explain, side) / weight : 0;
-    return `${weight.toFixed(2)} × ${normalised.toFixed(3)}`;
+    return `${formatWeight(weight)} × ${normalised.toFixed(3)}`;
   });
   const addends = sides.map((side) => contributionOf(explain, side).toFixed(scale.digits));
   const total = (explain.fused_score ?? 0).toFixed(scale.digits);

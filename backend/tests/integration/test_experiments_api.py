@@ -5,11 +5,11 @@ from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from rankwise.api.app import create_app
 from rankwise.config import Settings
-from rankwise.db.models import EvalQuery, ExperimentQueryResult
+from rankwise.db.models import EvalQuery, Experiment, ExperimentQueryResult, ExperimentStatus
 from rankwise.db.session import create_engine
 from rankwise.evaluation.aggregate import QueryMeasurement, VariantMeasurements, aggregate
 from rankwise.evaluation.sets import import_golden
@@ -48,7 +48,7 @@ async def client(lab: Lab) -> AsyncIterator[AsyncClient]:
     app = create_app(lab.settings, embedder=HashEmbedder())
     async with (
         app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app), base_url="http://test") as client,
+        AsyncClient(transport=ASGITransport(app), base_url="http://localhost") as client,
     ):
         yield client
 
@@ -238,3 +238,42 @@ async def test_a_large_body_is_refused(client: AsyncClient, lab: Lab) -> None:
     response = await client.post("/api/experiments", json=_body(lab, name="x" * 70_000))
 
     assert response.status_code == 413
+
+
+async def test_a_single_query_has_no_interval(lab: Lab, client: AsyncClient) -> None:
+    golden = replace(GOLDEN, name="single", queries=GOLDEN.queries[3:])
+    async with lab.sessions.begin() as session:
+        imported = await import_golden(session, golden, lab.source_id)
+    body = _body(lab, eval_set_id=str(imported.id), variants=[KEYWORD, RRF])
+    experiment_id = (await client.post("/api/experiments", json=body)).json()["id"]
+    await lab.work()
+
+    view = (await client.get(f"/api/experiments/{experiment_id}")).json()
+
+    assert view["status"] == "done"
+    delta = view["variants"][1]["metrics"]["ndcg@10"]
+    assert view["variants"][1]["comparison"] == {
+        "baseline": "Keyword",
+        "metric": "ndcg@10",
+        "delta": delta,
+        "ci_low": None,
+        "ci_high": None,
+    }
+
+
+async def test_the_list_names_the_best_variant_of_finished_experiments_only(
+    lab: Lab, client: AsyncClient
+) -> None:
+    """Status and scores are read one after the other, and a run may end in between."""
+    experiment_id = await lab.submit()
+    await lab.work()
+    async with lab.sessions.begin() as session:
+        await session.execute(
+            update(Experiment)
+            .where(Experiment.id == experiment_id)
+            .values(status=ExperimentStatus.RUNNING)
+        )
+
+    (listed,) = (await client.get("/api/experiments")).json()["items"]
+
+    assert (listed["status"], listed["best"]) == ("running", None)

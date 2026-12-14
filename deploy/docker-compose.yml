@@ -182,11 +182,11 @@ services:
     build:
       context: ..
       dockerfile: deploy/web.Dockerfile
-    # Uploads wait here too until they are complete, at most eight.
-    mem_limit: 640m
-    memswap_limit: 640m
+    # Passes uploads on while they arrive. Only large answers of the API wait in /tmp.
+    mem_limit: 128m
+    memswap_limit: 128m
     pids_limit: 64
-    tmpfs: ["/tmp:size=512m,mode=1777"]
+    tmpfs: ["/tmp:size=64m,mode=1777"]
     networks: [web]
     depends_on:
       api:

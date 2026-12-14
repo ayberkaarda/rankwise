@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo } from 'react';
 import { Link } from 'wouter';
 
 import type { Experiment } from '../api/schemas';
@@ -6,10 +6,9 @@ import { ordinal, percent, plural } from '../lib/format';
 import { searchHref } from '../search/params';
 import { type Duel, leaders, type MeasuredVariant, misses, type QueryScores } from './analysis';
 import { capitalise } from './describe';
+import { type Order, rememberPlace, type View } from './view';
 
 const FIRST_ROWS = 8;
-
-type Order = 'loses' | 'wins' | 'missed';
 
 interface QueryTableProps {
   variants: readonly MeasuredVariant[];
@@ -18,17 +17,19 @@ interface QueryTableProps {
   /** The variant that the order is about, and whose settings a query opens with. */
   compared: MeasuredVariant;
   evalSet: Experiment['eval_set'];
+  view: View;
+  onView: (change: Partial<View>) => void;
 }
 
-export function QueryTable({ variants, duels, compared, evalSet }: QueryTableProps) {
-  const [order, setOrder] = useState<Order>('loses');
-  const [category, setCategory] = useState('');
-  const [all, setAll] = useState(false);
+export function QueryTable({ variants, duels, compared, evalSet, view, onView }: QueryTableProps) {
+  const { first: order, all } = view;
 
   const categories = useMemo(
     () => [...new Set(duels.map(({ query }) => query.category))].sort(),
     [duels],
   );
+  // A kind that the address names but the experiment does not have would leave the table empty.
+  const category = categories.includes(view.kind) ? view.kind : '';
   const rows = useMemo(() => {
     const queries = duels
       .map(({ query }) => query)
@@ -61,7 +62,7 @@ export function QueryTable({ variants, duels, compared, evalSet }: QueryTablePro
             id="order"
             value={order}
             onChange={(event) => {
-              setOrder(event.target.value as Order);
+              onView({ first: event.target.value as Order });
             }}
           >
             <option value="loses">Where {compared.label} loses most</option>
@@ -79,7 +80,7 @@ export function QueryTable({ variants, duels, compared, evalSet }: QueryTablePro
               id="category"
               value={category}
               onChange={(event) => {
-                setCategory(event.target.value);
+                onView({ kind: event.target.value });
               }}
             >
               <option value="">All kinds</option>
@@ -111,12 +112,14 @@ export function QueryTable({ variants, duels, compared, evalSet }: QueryTablePro
           <tbody>
             {shown.map((query) => {
               const best = leaders(
-                variants.map(({ label }) => [label, query.by_variant[label]?.['ndcg@10'] ?? 0]),
+                variants.map(({ label }) => [label, query.by_variant.get(label)?.['ndcg@10'] ?? 0]),
               );
               return (
                 <tr key={query.query_id}>
                   <th scope="row">
-                    <Link href={hrefFor(query, compared)}>{query.query}</Link>
+                    <PlacedLink href={hrefFor(query, compared)} place={query.query_id}>
+                      {query.query}
+                    </PlacedLink>
                   </th>
                   <td className="kind">{capitalise(query.category)}</td>
                   {variants.map((variant) => (
@@ -142,7 +145,7 @@ export function QueryTable({ variants, duels, compared, evalSet }: QueryTablePro
             type="button"
             aria-expanded={all}
             onClick={() => {
-              setAll(!all);
+              onView({ all: !all });
             }}
           >
             {all
@@ -164,10 +167,11 @@ interface QueryCellProps {
 
 function QueryCell({ query, variant, best, href }: QueryCellProps) {
   const { 'ndcg@10': score = 0, first_relevant_rank: rank = null } =
-    query.by_variant[variant.label] ?? {};
+    query.by_variant.get(variant.label) ?? {};
   const place = rank === null ? 'missed' : ordinal(rank);
   return (
-    <Link
+    <PlacedLink
+      place={`${query.query_id} ${variant.label}`}
       className={`query-cell of-${variant.config.mode}${best && score > 0 ? ' best' : ''}`}
       href={href}
     >
@@ -178,6 +182,29 @@ function QueryCell({ query, variant, best, href }: QueryCellProps) {
       <span className="track">
         <i style={{ width: percent(score) }} />
       </span>
+    </PlacedLink>
+  );
+}
+
+interface PlacedLinkProps {
+  href: string;
+  /** Names this link on the page, so that Back can return to it. */
+  place: string;
+  className?: string;
+  children: ReactNode;
+}
+
+function PlacedLink({ href, place, className, children }: PlacedLinkProps) {
+  return (
+    <Link
+      href={href}
+      className={className}
+      data-place={place}
+      onClick={() => {
+        rememberPlace(place);
+      }}
+    >
+      {children}
     </Link>
   );
 }

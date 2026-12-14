@@ -42,7 +42,7 @@ The recording shows the real app with the bundled demo corpus. The same question
 - **Repositories and documents.** Public Git repositories by URL, and Markdown, PDF and text files by upload, from the page or the API ([docs/ingestion.md](docs/ingestion.md)).
 - **Background ingestion.** A separate worker fetches, parses, embeds and stores, and the sources page follows its progress. Submitting a commit that is already indexed does not process it again.
 - **Experiments.** Up to twelve variants of mode, fusion, weight, RRF constant and candidates run over a set of labelled queries. The page shows nDCG, recall, MRR and latency, the difference to the best single mode with its interval, the scores by kind of query, and the wins and losses query by query, each with a link to its search ([Evaluation](docs/ARCHITECTURE.md#evaluation)).
-- **Your own query sets.** A YAML file with queries and the keys of the right chunks is checked and loaded with `rankwise load-golden` ([Your own queries](docs/benchmarks.md#your-own-queries)).
+- **Your own query sets.** A YAML file with queries and the keys of the right chunks is checked and loaded with `rankwise load-golden`, which accepts a source ID, address or unambiguous name and prints the selected source ([Your own queries](docs/benchmarks.md#your-own-queries)).
 - **Time per stage.** Every answer says how long embedding, both searches, the fusion and the explanation took on the server.
 - **Links to a ranking.** Query, mode, fusion, balance and source are part of the page address, and the back button steps through them.
 - **Made to be read.** A dark and a light theme, a layout for phones, keyboard and screen reader support, and no motion for those who turned it off. The browser tests check both themes at two widths with axe.
@@ -211,7 +211,7 @@ At a width of 390 pixels, the settings, the rank map and the times fold into sin
 | evaluation | [`backend/src/rankwise/evaluation`](backend/src/rankwise/evaluation) | Recall, MRR and nDCG, paired bootstrap with NumPy, golden sets in YAML |
 | embeddings | [`backend/src/rankwise/embedding`](backend/src/rankwise/embedding) | ONNX Runtime on the CPU, `BAAI/bge-small-en-v1.5` (384 dimensions) |
 | database | [`backend/migrations`](backend/migrations) | PostgreSQL 16 with pgvector, holds all data of the app; Alembic migrations |
-| web | [`web`](web) | React 19, TypeScript 6, Vite 8, wouter, valibot, highlight.js through lowlight; served by nginx |
+| web | [`web`](web) | React 19, TypeScript 6, Vite 8, wouter, valibot; served by nginx |
 | observability | [`deploy/observability`](deploy/observability) | OpenTelemetry SDK and collector, Prometheus, Tempo, Grafana |
 | tests | [`backend/tests`](backend/tests), [`web/e2e`](web/e2e) | pytest, Hypothesis, Vitest, Testing Library, Playwright with axe |
 | build and CI | [`deploy`](deploy), [`.github/workflows`](.github/workflows) | Docker Compose, uv, npm, Ruff, mypy, ESLint, Prettier, GitHub Actions |
@@ -412,15 +412,15 @@ One workflow, `CI`, runs on pull requests and on pushes to `main`, with a read-o
 
 Rankwise is meant for your own machine. **There is no sign-in:** whoever reaches the port can search everything, add sources and start experiments.
 
-- **Loopback only.** Compose binds every port to `127.0.0.1`, also those of Grafana, Prometheus, Tempo and the collector, which have no login either. Put a reverse proxy with authentication in front before anyone else can reach it.
+- **Loopback only.** Compose binds every port to `127.0.0.1`, also those of Grafana, Prometheus, Tempo and the collector, which have no login either. Nginx accepts only loopback host names and addresses, and the API allows exact host names from `RANKWISE_ALLOWED_HOSTS` (a JSON list). Put a reverse proxy with authentication in front before anyone else can reach it.
 - **Database.** The migrations, the API and the worker each have a role of their own, with the rights they need and no superuser among them. Their passwords are made at the first start, and each container can read only its own. The superuser cannot log in over the network.
 - **Networks.** The containers are on separate networks, so the worker cannot reach Grafana or the API, and the web server reaches the API only. The worker alone has a way to the internet, for Git. On Docker Desktop, that way also leads to the ports on your machine.
 - **Containers.** None runs as root. The API, the worker, the web server and the database have no capabilities, a read-only file system and limits on processes, the first three also on memory.
 - **Repository addresses.** Only `https` to a public host name, without credentials. Every resolved address must be public, and Git is pinned to the addresses that were checked, so a second DNS answer cannot lead it to an internal service. Redirects are refused.
 - **Repository content.** The commit is read from a bare repository. Nothing is checked out, so hooks, filters, submodules and symbolic links have no effect.
 - **Files.** Each one is parsed in a child process without credentials, with a deadline. On Linux, and so in the containers, it has a memory limit of 1 GiB, and a seccomp filter leaves it nothing but computing: no network, no files, no other processes. On Windows and macOS, when run from source, it has neither the limit nor the filter.
-- **Page.** Search results show text from any repository, so the Content Security Policy lets the page load and run only its own files.
-- **Telemetry.** Metrics, traces and logs contain no query, document text, file name or URL, and they stay in the stack. The collector takes measurements from every process on your machine, so a local program can add false ones. Do not rely on the dashboard as evidence.
+- **Page.** Search results show text from any repository, so the Content Security Policy lets the page load and run only its own files. The API refuses unsafe browser requests from any other origin before reading the body.
+- **Telemetry.** Metrics, traces and logs contain no query, document text, file name or URL, and they stay in the stack. Git failures log the subcommand and exit status only. The collector takes measurements from every process on your machine, so a local program can add false ones. Do not rely on the dashboard as evidence.
 - **Limits.** Uploads, downloads, files, text, waiting jobs, the size of the whole index and the time of a request to the database are all bounded ([Limits and settings](docs/ingestion.md#limits-and-settings)).
 
 Every threat that was considered, with the answer to it, is listed in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#untrusted-input).
@@ -449,7 +449,7 @@ Every threat that was considered, with the answer to it, is listed in [docs/ARCH
 - **Results can be out of date while a source is updated.** Until the update has succeeded, searches use the version indexed before. After a failed update that stays so until the next successful one.
 - **Public repositories only.** The default branch is read; there is no choice of branch and no sign-in to a Git host.
 - **Sources and experiments cannot be deleted.** Neither the page nor the API can remove one yet.
-- **One job at a time.** The worker runs an ingestion or an experiment, never both, so that measured times are not disturbed. A waiting source goes first: a running experiment steps aside for it, twice at most.
+- **One job at a time.** The worker runs an ingestion or an experiment, never both, so that measured times are not disturbed. Ingestions normally go first, and a claimable experiment gets a turn after at most three ingestions. A running experiment steps aside for waiting ingestions at most twice.
 
 ## Project structure
 
