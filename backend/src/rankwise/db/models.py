@@ -14,6 +14,7 @@ from sqlalchemy import (
     Enum,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Identity,
     Index,
     Integer,
@@ -213,7 +214,14 @@ class EvalQuery(Base):
     __tablename__ = "eval_query"
     __table_args__ = (
         UniqueConstraint("eval_set_id", "position"),
-        CheckConstraint("cardinality(relevant_chunk_keys) > 0", name="has_relevant_keys"),
+        # Target of the composite foreign key in ExperimentQueryResult.
+        UniqueConstraint("id", "eval_set_id"),
+        # One key per line: a line without visible characters is a null or blank key.
+        CheckConstraint(
+            "cardinality(relevant_chunk_keys) > 0 "
+            "AND array_to_string(relevant_chunk_keys, chr(10), '') !~ '(^|\\n)\\s*(\\n|$)'",
+            name="has_relevant_keys",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -233,6 +241,8 @@ class Experiment(Base):
             "progress_done >= 0 AND progress_total >= 0 AND progress_done <= progress_total",
             name="progress",
         ),
+        # Target of the composite foreign key in ExperimentQueryResult.
+        UniqueConstraint("id", "eval_set_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -279,17 +289,25 @@ class ExperimentQueryResult(Base):
 
     __tablename__ = "experiment_query_result"
     __table_args__ = (
+        # Sharing eval_set_id, the two keys admit only queries of the experiment's own set.
+        ForeignKeyConstraint(
+            ["experiment_id", "eval_set_id"],
+            ["experiment.id", "experiment.eval_set_id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["eval_query_id", "eval_set_id"],
+            ["eval_query.id", "eval_query.eval_set_id"],
+            ondelete="RESTRICT",
+        ),
         CheckConstraint("first_relevant_rank >= 1", name="first_relevant_rank"),
         CheckConstraint("latency_ms >= 0", name="latency"),
     )
 
-    experiment_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("experiment.id", ondelete="CASCADE"), primary_key=True
-    )
+    experiment_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     variant_label: Mapped[str] = mapped_column(primary_key=True)
-    eval_query_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("eval_query.id", ondelete="RESTRICT"), primary_key=True
-    )
+    eval_query_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    eval_set_id: Mapped[uuid.UUID]
     recall_at_5: Mapped[float] = mapped_column(Float)
     recall_at_10: Mapped[float] = mapped_column(Float)
     mrr_at_10: Mapped[float] = mapped_column(Float)

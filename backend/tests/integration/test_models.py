@@ -1,3 +1,4 @@
+import uuid
 from collections.abc import AsyncIterator
 
 import pytest
@@ -52,8 +53,10 @@ async def _add_source(session: AsyncSession) -> Source:
     return source
 
 
-async def _add_experiment(session: AsyncSession) -> tuple[Experiment, EvalQuery]:
-    eval_set = EvalSet(name="demo")
+async def _add_experiment(
+    session: AsyncSession, set_name: str = "demo"
+) -> tuple[Experiment, EvalQuery]:
+    eval_set = EvalSet(name=set_name)
     session.add(eval_set)
     await session.flush()
     query = EvalQuery(
@@ -67,6 +70,22 @@ async def _add_experiment(session: AsyncSession) -> tuple[Experiment, EvalQuery]
     session.add_all([query, experiment])
     await session.flush()
     return experiment, query
+
+
+def _query_result(
+    experiment: Experiment, query: EvalQuery, eval_set_id: uuid.UUID
+) -> ExperimentQueryResult:
+    return ExperimentQueryResult(
+        experiment_id=experiment.id,
+        variant_label="keyword",
+        eval_query_id=query.id,
+        eval_set_id=eval_set_id,
+        recall_at_5=0.0,
+        recall_at_10=0.0,
+        mrr_at_10=0.0,
+        ndcg_at_10=0.0,
+        latency_ms=1.5,
+    )
 
 
 async def test_new_source_is_queued(session: AsyncSession) -> None:
@@ -124,9 +143,14 @@ async def test_chunk_key_is_unique_per_source_and_strategy(session: AsyncSession
         await session.flush()
 
 
-async def test_eval_query_needs_a_relevant_key(session: AsyncSession) -> None:
+@pytest.mark.parametrize(
+    "keys", [[], [None], ["retry.py#retry", None], [""], ["retry.py#retry", " \t"]]
+)
+async def test_eval_query_needs_usable_relevant_keys(
+    session: AsyncSession, keys: list[str]
+) -> None:
     _, query = await _add_experiment(session)
-    query.relevant_chunk_keys = []
+    query.relevant_chunk_keys = keys
 
     with pytest.raises(IntegrityError, match="ck_eval_query_has_relevant_keys"):
         await session.flush()
@@ -162,18 +186,22 @@ async def test_ranking_metric_needs_a_cutoff(session: AsyncSession) -> None:
 
 async def test_per_query_result_allows_no_relevant_hit(session: AsyncSession) -> None:
     experiment, query = await _add_experiment(session)
-    result = ExperimentQueryResult(
-        experiment_id=experiment.id,
-        variant_label="keyword",
-        eval_query_id=query.id,
-        recall_at_5=0.0,
-        recall_at_10=0.0,
-        mrr_at_10=0.0,
-        ndcg_at_10=0.0,
-        latency_ms=1.5,
-    )
+    result = _query_result(experiment, query, eval_set_id=query.eval_set_id)
     session.add(result)
     await session.flush()
     await session.refresh(result)
 
     assert result.first_relevant_rank is None
+
+
+@pytest.mark.parametrize("claimed_set", ["experiment", "query"])
+async def test_per_query_result_rejects_a_query_of_another_set(
+    session: AsyncSession, claimed_set: str
+) -> None:
+    experiment, _ = await _add_experiment(session, "first")
+    _, foreign_query = await _add_experiment(session, "second")
+    owner = experiment if claimed_set == "experiment" else foreign_query
+    session.add(_query_result(experiment, foreign_query, eval_set_id=owner.eval_set_id))
+
+    with pytest.raises(IntegrityError, match="fk_experiment_query_result"):
+        await session.flush()
