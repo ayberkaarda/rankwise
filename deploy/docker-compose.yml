@@ -1,6 +1,10 @@
 name: rankwise
 
-x-database-url: &database-url postgresql+psycopg://rankwise:rankwise@db:5432/rankwise
+# Nothing here needs a capability, and nothing writes outside its volumes and /tmp.
+x-confined: &confined
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
 
 # Both processes work the same without a collector, so they do not wait for it.
 x-telemetry: &telemetry
@@ -8,26 +12,59 @@ x-telemetry: &telemetry
   # Milliseconds.
   OTEL_METRIC_EXPORT_INTERVAL: "5000"
 
+# For the short jobs before the start, which read nothing but files from the image.
+x-owner: &owner
+  RANKWISE_DATABASE_URL: postgresql+psycopg://rankwise_owner@db:5432/rankwise
+  RANKWISE_DATABASE_PASSWORD_FILE: /run/rankwise/owner/password
+
 x-observability: &observability
   restart: unless-stopped
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   pids_limit: 256
   cpus: 1
+  networks: [observability]
+
+# The only services with ports on the host. The others are on networks without a way out, and Docker
+# publishes no ports from those. They pass bytes on and look at none of them.
+x-gateway: &gateway
+  <<: *confined
+  image: nginxinc/nginx-unprivileged:stable-alpine
+  entrypoint: ["sh", "/etc/gateway/start.sh"]
+  restart: unless-stopped
+  mem_limit: 64m
+  memswap_limit: 64m
+  pids_limit: 32
+  tmpfs: ["/tmp:size=8m,mode=1777"]
+  volumes:
+    - ./gateway:/etc/gateway:ro
+  healthcheck:
+    test: ["CMD", "sh", "/etc/gateway/check.sh"]
+    interval: 10s
+    timeout: 3s
+    retries: 3
+    start_period: 10s
+    start_interval: 1s
 
 services:
   db:
-    image: pgvector/pgvector:pg16
+    <<: *confined
+    image: rankwise-db
+    build: database
     user: postgres
     environment:
+      # The superuser, for `roles` only.
       POSTGRES_USER: rankwise
-      # A local demo password: the port is published on the loopback interface only.
-      POSTGRES_PASSWORD: rankwise
       POSTGRES_DB: rankwise
-    ports:
-      - "127.0.0.1:55480:5432"
+      # The image insists on a password. This file has different random content every time it is
+      # read, nobody keeps it, and `roles` removes the password.
+      POSTGRES_PASSWORD_FILE: /proc/sys/kernel/random/uuid
+    pids_limit: 256
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    networks: [api, worker]
     volumes:
       - db-data:/var/lib/postgresql/data
+      - db-socket:/var/run/postgresql
     healthcheck:
       # Over TCP, because the temporary server of the first start listens on the socket only.
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "rankwise", "-d", "rankwise"]
@@ -37,41 +74,65 @@ services:
       start_period: 30s
       start_interval: 1s
 
-  migrate:
-    # Built by the api service. Building it here too would export the same tag twice.
-    image: rankwise-api
+  roles:
+    # Creates the passwords and the roles, through the socket of the database and without a network.
+    <<: *confined
+    image: rankwise-db
     pull_policy: never
-    command: ["alembic", "upgrade", "head"]
-    healthcheck:
-      disable: true
-    environment:
-      RANKWISE_DATABASE_URL: *database-url
+    command: ["prepare-roles"]
+    user: postgres
+    network_mode: none
+    volumes:
+      - db-socket:/var/run/postgresql
+      - owner-password:/run/rankwise/owner
+      - api-password:/run/rankwise/api
+      - worker-password:/run/rankwise/worker
     depends_on:
       db:
         condition: service_healthy
 
-  seed:
-    # Queues the demo corpus and the default experiment, and stores the golden set between them. The
-    # worker waits for it, so `up --wait` accepts its exit.
+  migrate:
+    # Built by the api service. Building it here too would export the same tag twice.
+    <<: *confined
     image: rankwise-api
     pull_policy: never
-    command: ["rankwise", "seed-demo"]
+    command: ["sh", "-c", "alembic upgrade head && rankwise grant-access"]
+    networks: [api]
     healthcheck:
       disable: true
     environment:
-      RANKWISE_DATABASE_URL: *database-url
+      <<: *owner
+    volumes:
+      - owner-password:/run/rankwise/owner:ro
+    depends_on:
+      roles:
+        condition: service_completed_successfully
+
+  seed:
+    # Queues the demo corpus and the default experiment, and stores the golden set between them. The
+    # worker waits for it, so `up --wait` accepts its exit.
+    <<: *confined
+    image: rankwise-api
+    pull_policy: never
+    command: ["rankwise", "seed-demo"]
+    networks: [api]
+    healthcheck:
+      disable: true
+    environment:
+      <<: *owner
+    volumes:
+      - owner-password:/run/rankwise/owner:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
 
   worker:
+    <<: *confined
     image: rankwise-api
     pull_policy: never
     command: ["rankwise", "worker"]
     # A worker killed by a hostile file comes back and takes its unfinished job up again.
     restart: unless-stopped
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
     # Do not scale it while experiments run: a second worker would compete with their searches.
     # One job at a time: the model, the chunks of a source and a parser process of at most 1 GiB, or
     # Git with its download in /tmp, which counts as memory.
@@ -79,49 +140,82 @@ services:
     memswap_limit: 2g
     pids_limit: 128
     tmpfs: ["/tmp:size=256m,mode=1777"]
+    networks: [worker, outside]
     healthcheck:
       disable: true
     environment:
-      RANKWISE_DATABASE_URL: *database-url
+      RANKWISE_DATABASE_URL: postgresql+psycopg://rankwise_worker@db:5432/rankwise
+      RANKWISE_DATABASE_PASSWORD_FILE: /run/rankwise/worker/password
       <<: *telemetry
+    volumes:
+      - worker-password:/run/rankwise/worker:ro
     depends_on:
       seed:
         condition: service_completed_successfully
 
   api:
+    <<: *confined
     image: rankwise-api
     build:
       context: ..
       dockerfile: deploy/backend.Dockerfile
+    # The model takes 330 MiB. The rest is for uploads that arrive at the same time: they wait in
+    # /tmp, which counts as memory, and there is room for twenty of the largest.
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    pids_limit: 128
+    tmpfs: ["/tmp:size=512m,mode=1777"]
+    networks: [api, web]
     environment:
-      RANKWISE_DATABASE_URL: *database-url
+      RANKWISE_DATABASE_URL: postgresql+psycopg://rankwise_api@db:5432/rankwise
+      RANKWISE_DATABASE_PASSWORD_FILE: /run/rankwise/api/password
       <<: *telemetry
-    ports:
-      - "127.0.0.1:8480:8000"
+    volumes:
+      - api-password:/run/rankwise/api:ro
     depends_on:
-      db:
-        condition: service_healthy
       migrate:
         condition: service_completed_successfully
 
   web:
+    <<: *confined
     image: rankwise-web
     build:
       context: ..
       dockerfile: deploy/web.Dockerfile
-    ports:
-      - "127.0.0.1:5480:8080"
+    # Uploads wait here too until they are complete.
+    mem_limit: 640m
+    memswap_limit: 640m
+    pids_limit: 64
+    tmpfs: ["/tmp:size=512m,mode=1777"]
+    networks: [web]
     depends_on:
       api:
         condition: service_healthy
+
+  gateway-app:
+    <<: *gateway
+    networks: [outside, web, api]
+    ports:
+      - "127.0.0.1:5480:5480"
+      - "127.0.0.1:8480:8480"
+
+  # Apart from the other one, so that the API and the web app can run from source on their usual ports.
+  gateway-ops:
+    <<: *gateway
+    networks: [outside, api, observability]
+    ports:
+      - "127.0.0.1:55480:55480"
+      - "127.0.0.1:3480:3480"
+      - "127.0.0.1:9480:9480"
+      - "127.0.0.1:3482:3482"
+      - "127.0.0.1:4480:4480"
 
   otel-collector:
     <<: *observability
     image: rankwise-otel-collector
     build: observability/otel-collector
     mem_limit: 256m
-    ports:
-      - "127.0.0.1:4480:4318"
+    networks: [observability, api, worker]
     volumes:
       - ./observability/otel-collector.yaml:/etc/otelcol/config.yaml:ro
 
@@ -135,8 +229,6 @@ services:
       - --storage.tsdb.retention.size=512MB
       - --enable-feature=exemplar-storage,created-timestamp-zero-ingestion
     mem_limit: 512m
-    ports:
-      - "127.0.0.1:9480:9090"
     volumes:
       - ./observability/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
@@ -153,8 +245,6 @@ services:
     image: grafana/tempo:3.1.2
     command: ["-config.file=/etc/tempo.yaml"]
     mem_limit: 512m
-    ports:
-      - "127.0.0.1:3482:3200"
     volumes:
       - ./observability/tempo.yaml:/etc/tempo.yaml:ro
       - tempo-data:/var/tempo
@@ -186,8 +276,6 @@ services:
       GF_NEWS_NEWS_FEED_ENABLED: "false"
       GF_LOG_LEVEL: warn
     mem_limit: 768m
-    ports:
-      - "127.0.0.1:3480:3000"
     volumes:
       - ./observability/grafana/datasources:/etc/grafana/provisioning/datasources:ro
       - ./observability/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/rankwise.yaml:ro
@@ -205,7 +293,30 @@ services:
       tempo:
         condition: service_healthy
 
+# A service shares a network only with those it talks to. The exception are the database and the
+# collector, which both the API and the worker need: one network more for each would keep them apart,
+# but Docker has room for about thirty networks by default. `internal` means without a way out.
+networks:
+  # For the ports on the host, and for the worker, which reads repositories from public Git hosts.
+  # The containers cannot reach each other here.
+  outside:
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "false"
+  web:
+    internal: true
+  api:
+    internal: true
+  worker:
+    internal: true
+  observability:
+    internal: true
+
 volumes:
   db-data:
+  # Whoever has it is superuser of the database.
+  db-socket:
+  owner-password:
+  api-password:
+  worker-password:
   prometheus-data:
   tempo-data:

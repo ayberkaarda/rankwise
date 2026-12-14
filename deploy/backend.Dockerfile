@@ -17,7 +17,9 @@ FROM python:3.12-slim-trixie
 # The worker reads repositories with Git. The package lists stay out of the image.
 RUN --mount=type=tmpfs,target=/var/lib/apt/lists \
     apt-get update && apt-get install --yes --no-install-recommends ca-certificates git
-RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin rankwise
+# The same number for the group, to which the passwords of the database roles belong.
+RUN groupadd --gid 10001 rankwise \
+    && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin rankwise
 WORKDIR /app
 COPY --from=model /models /models
 COPY --from=build /app/.venv ./.venv

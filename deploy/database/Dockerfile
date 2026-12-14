@@ -1,0 +1,11 @@
+FROM pgvector/pgvector:pg16
+COPY prepare-roles.sh /usr/local/bin/prepare-roles
+COPY database-url.sh /usr/local/bin/database-url
+# One folder per role, so that a container can be given the password of its own role only. A volume
+# that is mounted there for the first time takes the owner over. The group is that of the user in the
+# API image, which may read and not write.
+RUN groupadd --gid 10001 rankwise \
+    && chmod 0755 /usr/local/bin/prepare-roles /usr/local/bin/database-url \
+    && install --directory --owner=postgres --group=rankwise --mode=2750 \
+        /run/rankwise/owner /run/rankwise/api /run/rankwise/worker
+USER postgres
