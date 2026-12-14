@@ -265,11 +265,11 @@ export class MockApi {
       this.signedIn = false;
       return { status: 204, body: null };
     }
-    if (this.wrongTokens >= MAX_WRONG_TOKENS) {
-      const error = { code: 'too_many_attempts', message: 'Too many wrong tokens' };
-      return { status: 429, body: { error }, headers: { 'Retry-After': '42' } };
-    }
     if ((JSON.parse(body ?? '') as { token: string }).token !== TOKEN) {
+      if (this.wrongTokens >= MAX_WRONG_TOKENS) {
+        const error = { code: 'too_many_attempts', message: 'Too many wrong tokens' };
+        return { status: 429, body: { error }, headers: { 'Retry-After': '42' } };
+      }
       this.wrongTokens += 1;
       const error = { code: 'invalid_token', message: 'This token is not valid' };
       return { status: 401, body: { error } };

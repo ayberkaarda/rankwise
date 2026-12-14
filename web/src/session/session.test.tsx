@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 
 import { App } from '../App';
-import { failure, stubFetch } from '../test/fetch';
+import { stubFetch } from '../test/fetch';
 import { TOKEN } from '../test/mockApi';
 
 const ASKED = '/?q=backoff&mode=keyword&k=20';
@@ -120,44 +120,28 @@ test('an empty field is not sent', async () => {
   expect(calls('/api/session')).toHaveLength(1);
 });
 
-test('too many attempts count down and then let in again', async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
-  try {
-    let blocked = true;
-    const { calls } = signedOut((url, method) =>
-      blocked && method === 'POST' && url.pathname === '/api/session'
-        ? {
-            ...failure(429, 'too_many_attempts', 'Too many wrong tokens'),
-            headers: { 'Retry-After': '65' },
-          }
-        : undefined,
-    );
-    open('/');
-    const token = await field();
-    fireEvent.change(token, { target: { value: TOKEN } });
-    const button = screen.getByRole('button', { name: 'Sign in' });
-    fireEvent.click(button);
-    expect(await screen.findByRole('alert')).toHaveTextContent('Try again in 1 min 5 s.');
-    expect(button).toHaveAttribute('aria-disabled', 'true');
-    const sent = calls('/api/session').length;
-    fireEvent.click(button);
-    expect(calls('/api/session')).toHaveLength(sent);
-
-    await act(() => vi.advanceTimersByTimeAsync(23_000));
-    expect(screen.getByText(/^4[12] s$/)).toBeVisible();
-    await act(() => vi.advanceTimersByTimeAsync(43_000));
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(screen.getByText('You can try again now.')).toBeInTheDocument();
-    expect(button).toHaveAttribute('aria-disabled', 'false');
-
-    // The token was never judged, so it is still there.
-    expect(token).toHaveValue(TOKEN);
-    blocked = false;
-    fireEvent.click(button);
-    expect(await screen.findByRole('navigation')).toBeVisible();
-  } finally {
-    vi.useRealTimers();
+test('after too many wrong tokens the right one can be sent at once', async () => {
+  const { calls } = signedOut();
+  open('/');
+  const token = await field();
+  for (let attempt = 0; attempt < 11; attempt += 1) {
+    fireEvent.change(token, { target: { value: 'wrong' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => {
+      expect(token).toHaveValue('');
+    });
   }
+  expect(screen.getByRole('alert')).toHaveTextContent(/^Too many wrong tokens/);
+  expect(screen.getByRole('alert')).toHaveTextContent('The right one still works');
+  expect(token).toHaveFocus();
+  expect(token).toBeInvalid();
+  const button = screen.getByRole('button', { name: 'Sign in' });
+  expect(button).toHaveAttribute('aria-disabled', 'false');
+
+  const sent = calls('/api/session').length;
+  await userEvent.type(token, `${TOKEN}{Enter}`);
+  expect(await screen.findByRole('navigation')).toBeVisible();
+  expect(calls('/api/session')).toHaveLength(sent + 1);
 });
 
 test('a server that does not answer keeps the token in the field', async () => {
@@ -301,4 +285,77 @@ test('a proxy without an API behind it counts as no answer, not as signed out', 
   down = false;
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(await screen.findByRole('navigation')).toBeVisible();
+});
+
+const becomeVisible = () => fireEvent(document, new Event('visibilitychange'));
+
+test('a tab that is looked at again notices that its session ran out, and keeps what was typed', async () => {
+  const { api } = stubFetch();
+  open('/experiments/new');
+  await userEvent.type(await screen.findByRole('textbox', { name: 'Name' }), 'Half a day of work');
+  api.signedIn = false;
+  becomeVisible();
+  expect(await screen.findByText(/^Your session ended/)).toBeVisible();
+  expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+
+  await userEvent.type(await field(), `${TOKEN}{Enter}`);
+  expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Half a day of work');
+});
+
+test('a tab that is looked at again stays as it is with a session or without an answer', async () => {
+  let down = false;
+  const { calls } = stubFetch((url) => {
+    if (down && url.pathname === '/api/session') throw new TypeError('Failed to fetch');
+    return undefined;
+  });
+  open('/experiments/new');
+  await screen.findByRole('textbox', { name: 'Name' });
+  for (const asked of [2, 3]) {
+    becomeVisible();
+    await waitFor(() => {
+      expect(calls('/api/session')).toHaveLength(asked);
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeVisible();
+    down = true;
+  }
+});
+
+test('Sign out removes the page from the other tabs at once', async () => {
+  const { calls } = stubFetch();
+  const here = open(ASKED);
+  const there = render(<App />);
+  const tab = within(there.container);
+  await within(here.container).findByRole('heading', { name: /^\d+ results$/ });
+  await tab.findByRole('heading', { name: /^\d+ results$/ });
+  const heard = vi.fn();
+  const channel = new BroadcastChannel('rankwise-session');
+  channel.addEventListener('message', (event) => {
+    heard(event.data);
+  });
+
+  const before = calls('/api/session').length;
+  await userEvent.click(within(here.container).getByRole('button', { name: 'Sign out' }));
+  expect(await tab.findByText('You are signed out.')).toBeVisible();
+  expect(there.container.querySelector('.hit, nav')).toBeNull();
+  // It was told. It did not have to ask.
+  expect(calls('/api/session')).toHaveLength(before + 1);
+  expect(heard.mock.calls).toEqual([['signed-out']]);
+  channel.close();
+});
+
+test('Sign out elsewhere also removes a page that waits behind the sign-in page', async () => {
+  const { api } = stubFetch();
+  const { container } = open(ASKED);
+  await screen.findByRole('heading', { name: /^\d+ results$/ });
+  api.signedIn = false;
+  becomeVisible();
+  await screen.findByText(/^Your session ended/);
+  expect(container.querySelector('.hit')).not.toBeNull();
+
+  const other = new BroadcastChannel('rankwise-session');
+  other.postMessage('signed-out');
+  expect(await screen.findByText('You are signed out.')).toBeVisible();
+  expect(container.querySelector('.hit, nav')).toBeNull();
+  other.close();
 });

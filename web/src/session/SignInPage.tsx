@@ -1,6 +1,6 @@
 import '../styles/sign-in.css';
 
-import { Fragment, type SyntheticEvent, useEffect, useRef, useState } from 'react';
+import { Fragment, type SyntheticEvent, useLayoutEffect, useRef, useState } from 'react';
 
 import { type ApiError, signIn, toApiError } from '../api/client';
 import { Header } from '../components/Header';
@@ -23,9 +23,9 @@ export function SignInPage({ reason, onSignedIn }: SignInPageProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [empty, setEmpty] = useState(false);
-  const [wait, setWait] = useWait();
 
-  useEffect(() => {
+  // Before the first paint, so that no key that is typed at once gets lost.
+  useLayoutEffect(() => {
     document.title = 'Sign in - Rankwise';
     input.current?.focus();
   }, []);
@@ -33,7 +33,7 @@ export function SignInPage({ reason, onSignedIn }: SignInPageProps) {
   async function submit(event: SyntheticEvent) {
     event.preventDefault();
     const field = input.current;
-    if (!field || busy || wait !== null) return;
+    if (!field || busy) return;
     // A copied line often brings its line break or a space along.
     const token = field.value.trim();
     setEmpty(!token);
@@ -51,16 +51,14 @@ export function SignInPage({ reason, onSignedIn }: SignInPageProps) {
     } catch (reason) {
       const problem = toApiError(reason);
       setError(problem);
-      if (problem.code === 'too_many_attempts') setWait(problem.retryAfter);
       // A wrong token is of no more use. After any other failure it may still be the right one.
-      if (problem.status === 401 || problem.status === 422) field.value = '';
+      if (isWrongToken(problem)) field.value = '';
       field.focus();
     }
     setBusy(false);
   }
 
-  const wrong = empty || error?.status === 401 || error?.status === 422;
-  const limited = error?.code === 'too_many_attempts';
+  const wrong = empty || (error !== null && isWrongToken(error));
 
   return (
     <>
@@ -119,7 +117,7 @@ export function SignInPage({ reason, onSignedIn }: SignInPageProps) {
                 aria-describedby={wrong || error ? 'token-problem' : undefined}
                 onInput={() => {
                   setEmpty(false);
-                  if (!limited) setError(null);
+                  setError(null);
                 }}
               />
               <button
@@ -133,16 +131,9 @@ export function SignInPage({ reason, onSignedIn }: SignInPageProps) {
                 {visible ? 'Hide' : 'Show'}
               </button>
             </div>
-            {limited && wait !== null ? (
-              <Countdown seconds={wait} />
-            ) : (
-              <Problem id="token-problem" message={messageFor(error, empty)} />
-            )}
-            <p className="vh" role="status">
-              {limited && wait === null && error.retryAfter !== null && 'You can try again now.'}
-            </p>
+            <Problem id="token-problem" message={messageFor(error, empty)} />
           </div>
-          <button className="btn pri" type="submit" aria-disabled={busy || wait !== null}>
+          <button className="btn pri" type="submit" aria-disabled={busy}>
             {busy ? 'Checking' : 'Sign in'}
           </button>
           <p className="meta">You stay signed in here for 12 hours.</p>
@@ -152,73 +143,25 @@ export function SignInPage({ reason, onSignedIn }: SignInPageProps) {
   );
 }
 
+/**
+ * Whether the server judged the token. The limit after many wrong ones holds for further wrong ones only,
+ * so there is nothing to wait for with the right one.
+ */
+function isWrongToken({ code, status }: ApiError): boolean {
+  return status === 401 || status === 422 || code === 'too_many_attempts';
+}
+
 function messageFor(error: ApiError | null, empty: boolean): string | null {
   if (empty) return 'Paste the token first.';
   if (!error) return null;
-  if (error.status === 401 || error.status === 422) {
-    return 'This is not the right token. Copy it again and paste all of it.';
-  }
   if (error.code === 'too_many_attempts') {
-    return error.retryAfter === null ? 'Too many wrong tokens. Try again in a minute.' : null;
+    return 'Too many wrong tokens. The right one still works: copy it again and paste all of it.';
+  }
+  if (isWrongToken(error)) {
+    return 'This is not the right token. Copy it again and paste all of it.';
   }
   if (error.code === 'network_error') return 'The server did not answer. Try again in a moment.';
   return error.message;
-}
-
-/**
- * Seconds that are left to wait, or null. It counts towards a point in time, because a tab in the
- * background runs its timers late.
- */
-function useWait(): [number | null, (seconds: number | null) => void] {
-  const [end, setEnd] = useState<number | null>(null);
-  const [left, setLeft] = useState<number | null>(null);
-
-  useEffect(() => {
-    if (end === null) return;
-    const timer = setInterval(() => {
-      const seconds = Math.ceil((end - Date.now()) / 1000);
-      setLeft(seconds > 0 ? seconds : null);
-      if (seconds <= 0) setEnd(null);
-    }, 250);
-    return () => {
-      clearInterval(timer);
-    };
-  }, [end]);
-
-  return [
-    left,
-    (seconds) => {
-      const waits = seconds !== null && seconds > 0;
-      setEnd(waits ? Date.now() + seconds * 1000 : null);
-      setLeft(waits ? seconds : null);
-    },
-  ];
-}
-
-/** The time is read out once. After that it only changes for the eye. */
-function Countdown({ seconds }: { seconds: number }) {
-  const [first] = useState(seconds);
-  return (
-    <div id="token-problem">
-      <p className="vh" role="alert">
-        Too many wrong tokens. Try again in {duration(first)}.
-      </p>
-      <p className="problem" aria-hidden="true">
-        <Icon name="failed" />
-        <span>
-          Too many wrong tokens. Try again in <b className="num">{duration(seconds)}</b>.
-        </span>
-      </p>
-    </div>
-  );
-}
-
-function duration(seconds: number): string {
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  return [minutes > 0 && `${minutes} min`, (rest > 0 || minutes === 0) && `${rest} s`]
-    .filter(Boolean)
-    .join(' ');
 }
 
 /** The two rankings of the brand mark come in from the edge of the page and lead to the field as one. */

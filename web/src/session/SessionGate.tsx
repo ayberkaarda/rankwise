@@ -17,6 +17,8 @@ import { SignedOutContext } from './context';
 import { SignInPage } from './SignInPage';
 
 const RETRY_MS = 1500;
+/** All that the tabs tell each other. */
+const SIGNED_OUT = 'signed-out';
 
 /** `out` is a session that was never there or was closed on purpose, `ended` one that ran out. */
 type Session = 'unknown' | 'in' | 'out' | 'closed' | 'ended';
@@ -46,28 +48,25 @@ export function SessionGate({ children }: { children: ReactNode }) {
 
   // Where the page was scrolled when its session ended. Hiding it loses that.
   const top = useRef(0);
-  useEffect(
-    () =>
-      onSessionEnd(() => {
-        top.current = window.scrollY;
-        setSession((current) => (current === 'in' ? 'ended' : current));
-      }),
-    [],
-  );
+  const end = useCallback(() => {
+    top.current = window.scrollY;
+    setSession((current) => (current === 'in' ? 'ended' : current));
+  }, []);
+  useEffect(() => onSessionEnd(end), [end]);
 
-  // Signing in from another tab counts here too.
-  const isOut = session === 'out' || session === 'closed' || session === 'ended';
+  // Other tabs share the session, so it can start or end while this one is in the background.
   useEffect(() => {
-    if (!isOut) return;
+    if (session === 'unknown') return;
     const controller = new AbortController();
     const look = () => {
       if (document.visibilityState !== 'visible') return;
       isSignedIn(controller.signal).then(
         (signedIn) => {
-          if (signedIn) setSession('in');
+          if (!signedIn) end();
+          else if (session !== 'in') setSession('in');
         },
         () => {
-          // The form is still there, and it reports a server that does not answer.
+          // Nothing is known then. The next request or the form reports a server that does not answer.
         },
       );
     };
@@ -76,8 +75,22 @@ export function SessionGate({ children }: { children: ReactNode }) {
       document.removeEventListener('visibilitychange', look);
       controller.abort();
     };
-  }, [isOut]);
+  }, [session, end]);
 
+  // Signing out on purpose in one tab empties all of them at once, without waiting to be looked at.
+  const tabs = useRef<BroadcastChannel>(null);
+  useEffect(() => {
+    const channel = new BroadcastChannel('rankwise-session');
+    channel.addEventListener('message', ({ data }) => {
+      if (data === SIGNED_OUT) setSession('closed');
+    });
+    tabs.current = channel;
+    return () => {
+      channel.close();
+    };
+  }, []);
+
+  const isOut = session === 'out' || session === 'closed' || session === 'ended';
   const wasOut = useRef(false);
   useLayoutEffect(() => {
     if (session === 'in' && wasOut.current) {
@@ -96,6 +109,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
   }, []);
   const onSignedOut = useCallback(() => {
     setSession('closed');
+    tabs.current?.postMessage(SIGNED_OUT);
   }, []);
 
   if (session === 'unknown') {

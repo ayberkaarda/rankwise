@@ -28,20 +28,12 @@ import {
 export class ApiError extends Error {
   readonly code: string;
   readonly status: number | null;
-  /** Seconds that the server asks to wait, when it says so. */
-  readonly retryAfter: number | null;
 
-  constructor(
-    code: string,
-    message: string,
-    status: number | null = null,
-    retryAfter: number | null = null,
-  ) {
+  constructor(code: string, message: string, status: number | null = null) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
     this.status = status;
-    this.retryAfter = retryAfter;
   }
 
   /** Asking again cannot help: the request or the answer itself is wrong. */
@@ -68,11 +60,6 @@ function untilAborted(signal: AbortSignal): Promise<never> {
       reject(signal.reason as Error);
     });
   });
-}
-
-/** Retry-After in seconds. The header may also hold a date, which this API does not send. */
-function secondsIn(header: string | null): number | null {
-  return header !== null && /^\d{1,6}$/.test(header.trim()) ? Number(header) : null;
 }
 
 async function request<Schema extends v.GenericSchema>(
@@ -103,8 +90,7 @@ async function request<Schema extends v.GenericSchema>(
         // The page is hidden now and loads again after the sign-in. An error would only flash there.
         if (init.signal) return untilAborted(init.signal);
       }
-      const retryAfter = secondsIn(response.headers.get('Retry-After'));
-      throw new ApiError(code, message, response.status, retryAfter);
+      throw new ApiError(code, message, response.status);
     }
     // The proxy answers with an HTML page when the API itself is down.
     const message =

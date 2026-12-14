@@ -41,6 +41,19 @@ test('sign in, land on the address that was asked for, and sign out', async ({ p
   await expect(token).toBeVisible();
 });
 
+test('signing out in one tab empties the others', async ({ page, context }) => {
+  await mockApi(page);
+  await page.goto(ASKED);
+  const other = await context.newPage();
+  await mockApi(other);
+  await other.goto(ASKED);
+  const results = other.getByRole('heading', { name: /^\d+ results$/ });
+  await expect(results).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(other.getByText('You are signed out.')).toBeVisible();
+  await expect(other.locator('.hit')).toHaveCount(0);
+});
+
 test('a session that ends in the middle of work leads back to it', async ({ page }) => {
   const api = await mockApi(page);
   await page.goto('/experiments/new');
@@ -100,7 +113,7 @@ for (const theme of ['dark', 'light'] as const) {
       await expectSound(page);
       await token.fill('wrong');
       await page.keyboard.press('Enter');
-      await expect(page.getByRole('alert')).toContainText('Try again in 42 s');
+      await expect(page.getByRole('alert')).toContainText('The right one still works');
       await expectSound(page);
 
       api.signedIn = true;
