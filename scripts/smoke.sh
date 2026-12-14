@@ -94,13 +94,37 @@ metrics_of() {
   done
 }
 
+# The settings that were fixed before the first run, in the order of the API.
+expected_variants=(
+  '"label":"Keyword","config":{"mode":"keyword","fusion":null,"alpha":null,"rrf_k":null,"candidates":50,"ef_search":null}'
+  '"label":"Vector","config":{"mode":"vector","fusion":null,"alpha":null,"rrf_k":null,"candidates":50,"ef_search":100}'
+  '"label":"Hybrid RRF","config":{"mode":"hybrid","fusion":"rrf","alpha":null,"rrf_k":60,"candidates":50,"ef_search":100}'
+  '"label":"Hybrid weighted 0.3","config":{"mode":"hybrid","fusion":"weighted","alpha":0.3,"rrf_k":null,"candidates":50,"ef_search":100}'
+  '"label":"Hybrid weighted 0.5","config":{"mode":"hybrid","fusion":"weighted","alpha":0.5,"rrf_k":null,"candidates":50,"ef_search":100}'
+  '"label":"Hybrid weighted 0.7","config":{"mode":"hybrid","fusion":"weighted","alpha":0.7,"rrf_k":null,"candidates":50,"ef_search":100}'
+)
+
+# Prints the id of the oldest experiment with the default name that runs the current golden set. An
+# experiment with an older version of the set stays in the list and must not stand in for it.
+find_seeded_experiment() {
+  local sets set_id list id found=""
+  sets="$(fetch "$api_url/api/eval-sets")" || fail "evaluation sets: request failed"
+  set_id="$(sed -nE 's/.*\{"id":"([^"]+)","name":"resilience".*/\1/p' <<<"$sets")"
+  [[ -n "$set_id" ]] || fail "the golden set is not loaded: $sets"
+  list="$(fetch "$api_url/api/experiments")" || fail "experiments: request failed"
+  # The newest is first.
+  while IFS= read -r id; do
+    [[ -z "$id" || "$(fetch "$api_url/api/experiments/$id")" != *"\"eval_set\":{\"id\":\"$set_id\""* ]] ||
+      found="$id"
+  done < <(grep -oE '\{"id":"[^"]+","name":"Keyword, vector and hybrid"' <<<"$list" | cut -d'"' -f4)
+  [[ -n "$found" ]] || fail "no default experiment for the current golden set: $list"
+  printf '%s' "$found"
+}
+
 # Checks that the numbers are there and possible, not which variant is best.
 check_experiment() {
-  local list id body status variants line metrics count=0 deadline=$((SECONDS + experiment_wait_seconds))
-  list="$(fetch "$api_url/api/experiments")" || fail "experiments: request failed"
-  # The newest is first, so the seeded one is the last with this name.
-  id="$(grep -oE '\{"id":"[^"]+","name":"Keyword, vector and hybrid"' <<<"$list" | tail -n 1 | cut -d'"' -f4)"
-  [[ -n "$id" ]] || fail "the default experiment is not listed: $list"
+  local id body status variants line metrics count=0 deadline=$((SECONDS + experiment_wait_seconds))
+  id="$(find_seeded_experiment)" || exit 1
 
   while true; do
     body="$(fetch "$web_url/api/experiments/$id")" || fail "experiment: request failed"
@@ -117,6 +141,8 @@ check_experiment() {
   printf '\n%-22s %8s %9s %10s %8s %8s %8s\n' variant nDCG@10 Recall@5 Recall@10 MRR@10 p50_ms p95_ms
   while IFS= read -r line; do
     metrics="$(metrics_of "$line")" || fail "metrics are missing or out of range: $line"
+    [[ "$line" == *"${expected_variants[count]:-no seventh variant}"* ]] ||
+      fail "variant $((count + 1)) is not the one that is seeded: $line"
     # shellcheck disable=SC2086 # six numbers
     LC_ALL=C printf '%-22s %8.4f %9.4f %10.4f %8.4f %8.1f %8.1f\n' "$(json_field label "$line")" $metrics
     count=$((count + 1))
