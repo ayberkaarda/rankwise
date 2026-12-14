@@ -14,15 +14,20 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-editable
 
 
 FROM python:3.12-slim-trixie
+# The worker reads repositories with Git. The package lists stay out of the image.
+RUN --mount=type=tmpfs,target=/var/lib/apt/lists \
+    apt-get update && apt-get install --yes --no-install-recommends ca-certificates git
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin rankwise
 WORKDIR /app
 COPY --from=model /models /models
 COPY --from=build /app/.venv ./.venv
 COPY backend/alembic.ini ./
 COPY backend/migrations ./migrations
+COPY demo/corpus /demo/corpus
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
-    RANKWISE_EMBEDDING_MODEL_DIR=/models/bge-small-en-v1.5
+    RANKWISE_EMBEDDING_MODEL_DIR=/models/bge-small-en-v1.5 \
+    RANKWISE_DEMO_CORPUS_DIR=/demo/corpus
 USER 10001
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --start-interval=1s --retries=3 \
