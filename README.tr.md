@@ -13,10 +13,11 @@
 
 </div>
 
-> **Yayın öncesi.** İçe alma, arama ve web uygulaması uçtan uca çalışıyor: Git depoları ve belgeler sözdizimine ve başlıklara göre parçalara ayrılıyor, vektörleri yerelde hesaplanıyor, anahtar kelimeyle, vektörle ya da ikisiyle birden aranıyor ve her sonuç sırasını açıklıyor. Hangi stratejinin daha iyi sıraladığını ölçecek bölüm hâlâ geliştiriliyor; bu yüzden bu sayfada öyle bir iddia yok. Ayrıntılar için [Proje durumu](#proje-durumu).
+> **Yayın öncesi.** İçe alma, arama ve web uygulaması uçtan uca çalışıyor: Git depoları ve belgeler sözdizimine ve başlıklara göre parçalara ayrılıyor, vektörleri yerelde hesaplanıyor, anahtar kelimeyle, vektörle ya da ikisiyle birden aranıyor ve her sonuç sırasını açıklıyor. Etiketli 53 sorguluk deneyler stratejileri karşılaştırıyor; metrikler, trace'ler ve bir Grafana dashboard'u yığının ne yaptığını gösteriyor. Sonuçlar [Benchmark'lar](#benchmarklar), eksikler [Bilinen sınırlamalar](#bilinen-sınırlamalar) bölümünde.
 
 **Göz atmaya değer:**
 
+- **Sonuç, çıktığı gibi yayımlandı.** Varsayılan yöntem olan sıra birleştirme, demo derleminde yalın vektör aramasıyla ancak berabere kalıyor: nDCG@10 0,606'ya karşı 0,606. Daha iyi olduğu gösterilen tek varyant, %70 vektörlü ağırlıklı birleştirme. Varyantlar ilk çalıştırmadan önce sabitlendi ve her fark %95'lik aralığıyla veriliyor ([Benchmark'lar](#benchmarklar), [docs/benchmarks.md](docs/benchmarks.md)).
 - **Her puan elle doğrulanabilir.** Yanıt her tarafın sırasını, ham puanını ve katkısını taşır; sayfa da toplamı açıkça yazar: `1/(60 + 8) + 1/(60 + 1) = 0.0147 + 0.0164 = 0.0311`. Çubuklar da aynı sayılardan çizilir ([Response](docs/search.md#response)).
 - **Sıra birleştirmenin yapamadığı şey de yazılı.** Alışılmış 60 sabiti ve taraf başına 50 adayla, yalnızca bir tarafın bulduğu bir parça ne kadar iyi olursa olsun iki tarafın da bulduğu bir parçanın üstüne çıkamaz. Karar kaydı bunu hesabıyla gösterir; sayfada ağırlıklı birleştirmeye geçince fark görülür ([ADR-0001](docs/adr/0001-rank-based-fusion.md#one-sided-and-two-sided-hits)).
 - **Vurgular, eşleşmeyi yapan ayrıştırıcıdan gelir.** İşaretlenen kelimelerin yerini tarayıcı tahmin etmez, PostgreSQL'in kendi metin ayrıştırıcısı ve sözlükleri bulur. Böylece `retrying` sorgusu `retries` kelimesini işaretler, bir ifade de yalnızca gerçekten geçtiği yerde işaretlenir ([Response](docs/search.md#response)).
@@ -27,9 +28,9 @@
 
 ## Demo
 
-<img src="docs/images/app/demo.webp" alt="Rankwise kaydı: stop retrying after a maximum number of attempts sorgusu yazılıyor ve hibrit modda yanıtlanıyor, bir sonuç sıra haritasında izleniyor, mod anahtar kelimeye, vektöre ve yeniden hibride geçiyor, ağırlıklı birleştirme sonuçların yerini değiştiriyor, denge vektör tarafına doğru sürükleniyor, yalnızca vektör aramasının bulduğu bir sonuç gösteriliyor ve kaynaklar sayfası demo derleminin parçalarını türlerine göre listeliyor" width="900">
+<img src="docs/images/app/demo.webp" alt="Rankwise kaydı: stop retrying after a maximum number of attempts sorgusu yazılıyor ve hibrit modda yanıtlanıyor, bir sonuç sıra haritasında izleniyor, mod anahtar kelimeye, vektöre ve yeniden hibride geçiyor, ağırlıklı birleştirme sonuçların yerini değiştiriyor, denge vektör tarafına doğru sürükleniyor, yalnızca vektör aramasının bulduğu bir sonuç gösteriliyor; ardından bir deneyin karşılaştırma sayfası vektör aramasına göre farkları aralıklarıyla, sorgu türüne göre puanları ve sorgu sorgu kazanç ve kayıpları gösteriyor" width="900">
 
-Kayıt, birlikte gelen demo derlemiyle çalışan gerçek uygulamayı gösterir. Aynı soru önce sıra birleştirmeyle, sonra tek tek iki tarafla, ardından ağırlıklı birleştirmeyle sıralanır ve sonuçlar yeni yerlerine kayar. `WithMaxTries` sonucunu yalnızca vektör tarafı bulur: sıra birleştirme onu ilk onun dışında bırakır, ağırlıklı birleştirme listeye sokar.
+Kayıt, birlikte gelen demo derlemiyle çalışan gerçek uygulamayı gösterir. Aynı soru önce sıra birleştirmeyle, sonra tek tek iki tarafla, ardından ağırlıklı birleştirmeyle sıralanır ve sonuçlar yeni yerlerine kayar. `WithMaxTries` sonucunu yalnızca vektör tarafı bulur: sıra birleştirme onu ilk onun dışında bırakır, ağırlıklı birleştirme listeye sokar. Sondaki karşılaştırma sayfası, stratejilerin etiketli 53 sorgunun tamamında nasıl sonuç verdiğini gösterir.
 
 ## Özellikler
 
@@ -40,10 +41,13 @@ Kayıt, birlikte gelen demo derlemiyle çalışan gerçek uygulamayı gösterir.
 - **Sorgu sözdizimi.** `"bir ifade"` zorunludur, `-kelime` dışlanır, `OR` seçenekleri ayırır; düz kelimeler isteğe bağlıdır, yani eksik tek bir kelime sonuçları boşaltmaz. İfadeler ve dışlamalar vektör tarafı için de geçerlidir ([Query syntax](docs/search.md#query-syntax)).
 - **Depolar ve belgeler.** Herkese açık Git depoları URL ile, Markdown, PDF ve metin dosyaları yüklenerek eklenir; hem sayfadan hem API'den ([docs/ingestion.md](docs/ingestion.md)).
 - **Arka planda içe alma.** Ayrı bir worker indirir, ayrıştırır, vektörleri hesaplar ve kaydeder; kaynaklar sayfası ilerlemeyi gösterir. Zaten indekslenmiş bir commit yeniden gönderilirse baştan işlenmez.
+- **Deneyler.** Mod, birleştirme, ağırlık, RRF sabiti ve aday sayısı için en fazla on iki varyant, etiketli bir sorgu kümesi üzerinde çalışır. Sayfa; nDCG, recall, MRR ve gecikmeyi, en iyi tekil moda göre farkı aralığıyla, sorgu türüne göre puanları ve her biri kendi aramasına bağlanan sorgu sorgu kazanç ve kayıpları gösterir ([Evaluation](docs/ARCHITECTURE.md#evaluation)).
+- **Kendi sorgu kümeniz.** Sorguları ve doğru parçaların anahtarlarını içeren bir YAML dosyası `rankwise load-golden` ile denetlenip yüklenir ([Your own queries](docs/benchmarks.md#your-own-queries)).
 - **Aşama başına süre.** Her yanıt; embedding'in, iki aramanın, birleştirmenin ve açıklamanın sunucuda ne kadar sürdüğünü söyler.
 - **Bağlantısı verilebilen sıralama.** Sorgu, mod, birleştirme, denge ve kaynak sayfa adresinde durur; geri düğmesi adım adım öncekilere döner.
 - **Okunmak için tasarlandı.** Koyu ve açık tema, telefon düzeni, klavye ve ekran okuyucu desteği; hareketi kapatanlar için animasyonsuz görünüm. Tarayıcı testleri iki temayı iki genişlikte axe ile denetler.
-- **Demo derlemi.** Yeniden deneme, hız sınırlama ve devre kesici konularında on dört açık kaynak projeden seçilmiş dosyalar; 1.425 parça, ilk açılışta içe alınır ([demo/corpus](demo/corpus/README.md)).
+- **Demo derlemi.** Yeniden deneme, hız sınırlama ve devre kesici konularında on dört açık kaynak projeden seçilmiş dosyalar; 1.425 parça, ilk açılışta içe alınır ve ölçülür ([demo/corpus](demo/corpus/README.md)).
+- **Gözlemlenebilirlik.** API'nin ve worker'ın metrikleri, trace'leri ve yapılandırılmış logları, hazır bir Grafana dashboard'uyla; hiçbir sorgunun metni bunlara girmez ([docs/OBSERVABILITY.md](docs/OBSERVABILITY.md)).
 
 Hedef dışı olanlar: sonuçlardan yanıt metni üretmek ve hizmeti birden çok kullanıcıya sunmak. Rankwise parçaları bulur ve neden bulduğunu açıklar.
 
@@ -59,18 +63,20 @@ flowchart TB
     Q["Search<br/>keyword and vector at the same time"]
     EQ["Query embedding<br/>ONNX Runtime"]
     FU["Fusion and explanation<br/>RRF or weighted"]
-    SRC["Sources<br/>accepts and limits"]
+    SRC["Sources and experiments<br/>accepts and limits"]
   end
   subgraph PG["PostgreSQL 16 + pgvector"]
     CH[("chunk<br/>text, tsvector (GIN), vector (HNSW)")]
-    JOB[("source<br/>state and job queue")]
+    JOB[("source, experiment<br/>state and job queue")]
   end
   subgraph Work["Worker"]
     ED["Chunk embedding<br/>ONNX Runtime"]
     PAR["Parser process<br/>tree-sitter, Markdown, PDF"]
     GIT["Git fetch<br/>nothing checked out"]
+    EXP["Experiment<br/>the same search, scored and timed"]
   end
   HOST["Public Git host"]
+  OTEL["OpenTelemetry collector<br/>Prometheus, Tempo, Grafana"]
 
   UI & CLI --> Q
   UI & CLI --> SRC
@@ -79,9 +85,12 @@ flowchart TB
   Q -- "top 50 per side" --> CH
   SRC --> JOB
   JOB -- "claim (SKIP LOCKED), lease" --> GIT
+  JOB --> EXP
   HOST -- https --> GIT
   GIT --> PAR --> ED
   ED -- "replace in one transaction" --> CH
+  EXP --> CH
+  Server & Work -. "metrics, traces" .-> OTEL
 ```
 
 **Tek bir hibrit sorgu**
@@ -99,7 +108,7 @@ sequenceDiagram
   and vector side
     A->>E: embed the query
     E-->>A: 384 numbers
-    A->>P: cosine distance over the HNSW index, top 50
+    A->>P: nearest vectors by cosine distance, top 50
     P-->>A: vector candidates
   end
   A->>A: fuse: 1/(60 + keyword rank) + 1/(60 + vector rank)
@@ -166,7 +175,25 @@ Solda anahtar kelime sırası, ortada son sıra, sağda vektör sırası. 11 ile
 
 İndekslenmekte olan bir depo. Adımlar ve çubuk worker'ı izler.
 
-![failsafe-lib/failsafe indekslenirken kaynaklar sayfası: fetch ve parse bitmiş, embed 1.654 parçanın 992'sinde, store bekliyor; altında hazır olan üç kaynak listeleniyor](docs/images/app/09-ingestion.png)
+![failsafe-lib/failsafe indekslenirken kaynaklar sayfası: fetch ve parse bitmiş, embed 1.654 parçanın 480'inde, store bekliyor; altında hazır olan üç kaynak listeleniyor](docs/images/app/09-ingestion.png)
+
+### Deneyler
+
+Her deney, varyantları ve en iyi puanıyla. İkincisi demonun varsayılan deneyi; ilk açılışta kendiliğinden çalışır.
+
+![İki satırlı Experiments sayfası: Keyword, Vector ve Hybrid varyantlarıyla çalışmakta olan ve henüz sonucu bulunmayan Three modes ile bitmiş Keyword, vector and hybrid; altı varyantı var, en iyi nDCG@10 0,673 ile Hybrid weighted 0.7, sorgu kümesi resilience](docs/images/app/11-experiments.png)
+
+### Karşılaştırma
+
+Önce tek cümleyle sonuç, sonra her varyantın vektör aramasına göre farkı ve aralığı. Bir çizgi sıfırı kesiyorsa sorgular hangisinin daha iyi olduğunu göstermiyordur; sayfa da bunu söyler.
+
+![Varsayılan deneyin 53 sorguluk karşılaştırma sayfası: Hybrid weighted 0.7, 0,673 ile en yüksek nDCG@10 değerine sahip ve +0,025 ile +0,116 arasındaki aralıkla +0,067 farkla Better olarak işaretli; Hybrid weighted 0.5, Hybrid RRF, Hybrid weighted 0.3 ve Keyword, sıfırı kesen aralıklarıyla No difference shown olarak işaretli](docs/images/app/12-comparison.png)
+
+### Kazançlar ve kayıplar
+
+Seçilen iki varyant için sorgu başına bir çubuk. Bir çubuğun üzerine gelince sorgu görünür; alttaki tablo her puanı kendi aramasına bağlar.
+
+![Hybrid weighted 0.7 ile Vector karşılaştırması: 18 sorguda önde, 26 berabere, 9 sorguda geride; seçili ikinci çubuk withBackoff error delay must be < the maxDelay sorgusunu 0,43'e karşı 1,00 ile gösteriyor; alttaki sorgu tablosu Hybrid weighted 0.7'nin en çok kaybettiği sorgulardan başlıyor](docs/images/app/13-wins-and-losses.png)
 
 ### Dar ekranlar
 
@@ -181,9 +208,11 @@ Solda anahtar kelime sırası, ortada son sıra, sağda vektör sırası. 11 ile
 | api | [`backend/src/rankwise/api`](backend/src/rankwise/api) | Python 3.12, FastAPI, Pydantic, psycopg 3 üzerinde SQLAlchemy 2 (async) |
 | arama | [`backend/src/rankwise/search`](backend/src/rankwise/search) | PostgreSQL tam metin araması, pgvector, RRF ve ağırlıklı birleştirme |
 | worker | [`backend/src/rankwise/ingest`](backend/src/rankwise/ingest) | Git, tree-sitter (Python, TypeScript, Go, Java), pypdf, yalıtılmış ayrıştırma süreci |
+| değerlendirme | [`backend/src/rankwise/evaluation`](backend/src/rankwise/evaluation) | Recall, MRR ve nDCG, NumPy ile eşleştirilmiş bootstrap, YAML biçiminde sorgu kümeleri |
 | embedding | [`backend/src/rankwise/embedding`](backend/src/rankwise/embedding) | CPU üzerinde ONNX Runtime, `BAAI/bge-small-en-v1.5` (384 boyut) |
-| veritabanı | [`backend/migrations`](backend/migrations) | pgvector'lü PostgreSQL 16, durum tutan tek bağımlılık; Alembic migration'ları |
-| web | [`web`](web) | React 19, TypeScript 6, Vite 8, wouter, valibot, lowlight üzerinden highlight.js; nginx ile sunulur |
+| veritabanı | [`backend/migrations`](backend/migrations) | pgvector'lü PostgreSQL 16, uygulamanın bütün verisini tutar; Alembic migration'ları |
+| web | [`web`](web) | React 19, TypeScript 6, Vite 8, wouter, valibot; nginx ile sunulur |
+| gözlemlenebilirlik | [`deploy/observability`](deploy/observability) | OpenTelemetry SDK ve collector, Prometheus, Tempo, Grafana |
 | testler | [`backend/tests`](backend/tests), [`web/e2e`](web/e2e) | pytest, Hypothesis, Vitest, Testing Library, axe ile Playwright |
 | derleme ve CI | [`deploy`](deploy), [`.github/workflows`](.github/workflows) | Docker Compose, uv, npm, Ruff, mypy, ESLint, Prettier, GitHub Actions |
 
@@ -198,7 +227,7 @@ docker compose -f deploy/docker-compose.yml up --build --detach --wait
 bash scripts/smoke.sh
 ```
 
-Compose; PostgreSQL'i, API'yi, bir worker'ı ve web uygulamasını başlatır, demo derlemini de kuyruğa ekler. `scripts/smoke.sh` çalışan yığını kontrol eder ve derlem indekslenene kadar bekler; bu iş işlemcide yapılır ve masaüstü bir makinede yaklaşık iki dakika, küçük ya da meşgul bir makinede daha uzun sürer. Ardından <http://localhost:5480> adresini açın.
+Compose; PostgreSQL'i, API'yi, bir worker'ı, web uygulamasını ve gözlemlenebilirlik servislerini başlatır, demo derlemini de deneyiyle birlikte kuyruğa ekler. `scripts/smoke.sh` çalışan yığını kontrol eder, derlem indekslenip ölçülene kadar bekler ve sonuç tablosunu yazar. Bu iş işlemcide yapılır: boştaki bir masaüstü makinede yaklaşık bir buçuk dakika, küçük ya da meşgul bir makinede birkaç dakika sürer. Ardından <http://localhost:5480> adresini açın.
 
 | Servis | Adres |
 |---|---|
@@ -206,6 +235,10 @@ Compose; PostgreSQL'i, API'yi, bir worker'ı ve web uygulamasını başlatır, d
 | API | <http://localhost:8480/api/health> |
 | API başvurusu | <http://localhost:8480/api/docs> (betiklerini bir CDN'den yükler) |
 | PostgreSQL | `127.0.0.1:55480` |
+| Grafana | <http://localhost:3480> |
+| Prometheus | <http://localhost:9480> |
+| Tempo | <http://localhost:3482/ready> (trace API'si, sayfası yok) |
+| OpenTelemetry collector | <http://localhost:4480> (HTTP üzerinden OTLP kabul eder) |
 
 Komut satırından arayın:
 
@@ -237,6 +270,26 @@ curl -s http://localhost:8480/api/sources
 curl -s http://localhost:8480/api/sources/<source-id>/status
 ```
 
+Stratejileri demonun etiketli sorgularında karşılaştırın; aynı işi sayfadaki *New experiment* de yapar:
+
+```sh
+# The query sets, with their ids
+curl -s http://localhost:8480/api/eval-sets
+
+# Start an experiment (answers 202 with its id)
+curl -s http://localhost:8480/api/experiments -H 'Content-Type: application/json' -d '{
+  "name": "Three modes",
+  "eval_set_id": "<eval-set-id>",
+  "variants": [
+    {"label": "Keyword", "mode": "keyword"},
+    {"label": "Vector", "mode": "vector"},
+    {"label": "Hybrid", "mode": "hybrid"}
+  ]}'
+
+# Its progress, and its results when it is done
+curl -s http://localhost:8480/api/experiments/<experiment-id>
+```
+
 Yığını durdurup verilerini silin:
 
 ```sh
@@ -260,8 +313,8 @@ uv run uvicorn --factory rankwise.api.app:create_app --port 8480 --loop asyncio:
 ```sh
 # Worker
 cd backend
-uv run rankwise seed-demo   # queues the demo corpus
-uv run rankwise worker      # ingests whatever is queued
+uv run rankwise seed-demo   # queues the demo corpus and its experiment
+uv run rankwise worker      # ingests and measures whatever is queued
 ```
 
 ```sh
@@ -272,6 +325,45 @@ npm run dev
 ```
 
 `--loop` seçeneği yalnızca Windows'ta gerekir; psycopg orada varsayılan olay döngüsünü kullanamaz. Ayarlar [docs/search.md](docs/search.md#settings) ve [docs/ingestion.md](docs/ingestion.md#limits-and-settings) dosyalarında listelenir.
+
+## Gözlemlenebilirlik
+
+Yığında bir OpenTelemetry collector, Prometheus, Tempo ve hazır bir panoyla gelen Grafana bulunur. Grafana bu panoyu giriş istemeden açar; ziyaretçiler bakabilir ama hiçbir şeyi değiştiremez.
+
+- **Metrikler.** Moda göre (`rankwise_search_duration_seconds`) ve aşamaya göre (`rankwise_search_stage_duration_seconds`) arama gecikmesi, istekler ve hatalar, içe alma kuyruğu (`rankwise_ingest_queue_jobs`), sonuca göre içe almalar ve deneyler, worker'ını kaybeden işler (`rankwise_job_expired_leases_total`).
+- **Trace'ler.** Her istek için bir trace ve aramanın her aşaması için bir span: `embed`, `keyword`, `vector`, `fuse` ve `explain`. İçe almaların ve deneylerin de trace'leri vardır. p95 panelindeki bir nokta ya da son aramalar tablosundaki bir süre, ait olduğu trace'i açar.
+- **Loglar.** API ve worker her satıra `trace_id` içeren bir JSON nesnesi yazar.
+
+Sorgular, belge metinleri, dosya adları ve URL'ler metriklere, trace'lere ya da loglara hiç girmez. Collector çalışmıyorsa geri kalan her şey eskisi gibi işler.
+
+<img src="docs/images/app/grafana.png" alt="Yük altındaki Rankwise Grafana panosu: en üstte anahtar kelime, vektör ve hibrit aramaların p50 ile p95 değerleri ve arama sayısı; zaman içinde moda göre p50 ve p95, izlenen aramalar için birer nokta; her mod için embed, keyword, vector, fuse ve explain aşamalarının ortalama süresi; son yavaş aramaların tablosu; saniyedeki istekler ve hatalar; içe alma kuyruğu, dakikada kaydedilen parçalar, sonuca göre içe almalar ve aşama başına ortalama süre; sonuca göre deneyler ve worker'ını kaybeden işler" width="900">
+
+Bütün metrikler, trace yapısı, ayarlar ve ölçülen ek yük [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) dosyasında.
+
+## Benchmark'lar
+
+Etiketli 53 sorgu ve demo derleminin 1.425 parçası üzerinde altı varyant. Ölçümler 14 Aralık 2026'da, başka hiçbir şeyin çalışmadığı tek bir masaüstü makinede yapıldı (AMD Ryzen 5 7600, Windows üzerinde Docker Desktop, pgvector'lü PostgreSQL 16). Varyantlar ilk çalıştırmadan önce sabitlendi.
+
+| Varyant | nDCG@10 | Recall@10 | MRR@10 | Vektöre göre fark, %95 aralığı | p50 / p95 (ms) |
+|---|---:|---:|---:|---:|---:|
+| Anahtar kelime | 0,493 | 0,533 | 0,552 | -0,112 (-0,226 ile +0,004) | 12,8 / 18,9 |
+| Vektör | 0,606 | 0,701 | 0,659 | | 20,6 / 31,0 |
+| Hibrit RRF (varsayılan) | 0,606 | 0,701 | 0,661 | +0,000 (-0,070 ile +0,072) | 24,8 / 35,3 |
+| Hibrit ağırlıklı, %30 vektör | 0,584 | 0,648 | 0,639 | -0,022 (-0,114 ile +0,076) | 25,3 / 35,8 |
+| Hibrit ağırlıklı, %50 vektör | 0,642 | 0,718 | 0,689 | +0,036 (-0,027 ile +0,104) | 24,7 / 34,0 |
+| Hibrit ağırlıklı, %70 vektör | **0,673** | **0,737** | **0,730** | **+0,067 (+0,025 ile +0,116)** | 22,8 / 32,5 |
+
+**Varsayılan kazanmıyor.** Sıra birleştirme, vektör aramasıyla berabere kalıyor. Daha iyi olduğu gösterilen tek varyant %70 vektörlü ağırlıklı birleştirme, çünkü yalnızca onun aralığı bütünüyle sıfırın üstünde.
+
+**Neden?** Sıra birleştirme iki tarafa eşit söz hakkı verir. `respond with HTTP 429 and a Retry-After header in a Node server` sorgusunda bu işe yarıyor: yanıt anahtar kelimede 1., vektörde 6., birleşik listede 1. sırada. `ready-made logger that reports the error and how long until the next try` sorgusunda ise zarar veriyor: vektör araması bir yanıtı 2. sırada buluyor, anahtar kelime araması bulamıyor ve birleştirme onu 14. sıraya düşürüyor. Ağırlıklı birleştirme ilkinde 1., ikincisinde 2. sırayı koruyor.
+
+**Başka sözcüklerle sorulan sorular her stratejide zayıf.** Koddaki kelimeleri kullanmayan 13 soruda hiçbir varyant 0,20 nDCG@10 değerine ulaşamıyor. En iyisi 0,199 ile vektör araması; anahtar kelime araması 0,043'te kalıyor.
+
+Yine de varsayılan, sıra birleştirme olarak kalıyor: her derlem için ayarlanması gereken bir ağırlığı yok, %70 ise bu derlemde denenen üç ağırlığın en iyisiydi. Etiketli sorgularınız varsa kendi ölçümünüzü yapın. Bu, 53 sorguluk tek bir derlem; her aralık da tek bir karşılaştırma için geçerli, beş karşılaştırma yapıldığı için düzeltilmedi.
+
+Kalite her çalıştırmada birebir aynı çıktı. Süreler üç çalıştırmanın sonuncusundan; medyanlar çalıştırmalar arasında varyant başına en fazla 0,8 ms oynuyor. `scripts/smoke.sh` bu tabloyu sizin makineniz için yazar, deneydeki *Run again* ölçümü yineler.
+
+Sorgu türüne göre puanlar, her aşamanın süresi, indeks boyutları, yöntem ve bu rakamların sınırları [docs/benchmarks.md](docs/benchmarks.md) dosyasında.
 
 ## Testleri çalıştırma
 
@@ -302,17 +394,18 @@ Tek bir workflow, `CI`, pull request'lerde ve `main` dalına yapılan push'larda
 
 - **backend:** Ruff, biçim denetimi, katı modda mypy; ardından pgvector'lü PostgreSQL ve gerçek embedding modeliyle bütün testler.
 - **web:** Node.js 24 üzerinde ESLint, Prettier, tip denetimi, birim testleri, derleme ve headless tarayıcı testleri.
-- **images and smoke test:** kabuk betiklerini ShellCheck ile denetler, iki imajı derler, bütün Compose yığınını başlatır ve demo derlemi içe alınana kadar bekleyen `scripts/smoke.sh` betiğini çalıştırır.
+- **images and smoke test:** kabuk betiklerini ShellCheck ile denetler, imajları derler, bütün Compose yığınını başlatır ve `scripts/smoke.sh` betiğini çalıştırır; betik demo derlemi içe alınıp deneyi bitene kadar bekler, sonra bir aramayı Tempo ve Prometheus'ta izler.
 
 ## Güvenlik notları
 
-Rankwise kendi makinenizde çalışmak için tasarlandı. **Giriş ekranı yoktur:** porta ulaşan herkes her şeyde arama yapabilir ve kaynak ekleyebilir.
+Rankwise kendi makinenizde çalışmak için tasarlandı. **Giriş ekranı yoktur:** porta ulaşan herkes her şeyde arama yapabilir, kaynak ekleyebilir ve deney başlatabilir.
 
-- **Yalnızca loopback.** Compose; web uygulamasını, API'yi ve PostgreSQL'i `127.0.0.1` adresine bağlar. Veritabanı parolası sabit bir demo değeridir ve servisler superuser olarak bağlanır. Başka biri erişebilmeden önce ikisini de değiştirin ve öne kimlik doğrulaması yapan bir reverse proxy koyun.
+- **Yalnızca loopback.** Compose bütün portları `127.0.0.1` adresine bağlar; kendi giriş ekranları olmayan Grafana, Prometheus, Tempo ve collector da buna dahildir. Veritabanı parolası sabit bir demo değeridir ve servisler superuser olarak bağlanır. Başka biri erişebilmeden önce ikisini de değiştirin ve öne kimlik doğrulaması yapan bir reverse proxy koyun.
 - **Depo adresleri.** Yalnızca genel bir host adına `https` ile, kimlik bilgisi olmadan. Çözümlenen her adres genel olmalıdır ve Git denetlenen adreslere sabitlenir; böylece ikinci bir DNS yanıtı onu iç ağdaki bir servise yönlendiremez. Yönlendirmeler reddedilir.
 - **Depo içeriği.** Commit, çalışma dizini olmayan (bare) bir depodan okunur. Hiçbir dosya diske açılmaz; bu yüzden hook'ların, filtrelerin, submodule'lerin ve sembolik bağların etkisi olmaz.
 - **Dosyalar.** Her biri, kimlik bilgisi taşımayan bir alt süreçte, süre sınırıyla ve Linux'ta 1 GiB bellek sınırıyla ayrıştırılır. Bu sürecin ağ erişimi ise hâlâ vardır.
 - **Sayfa.** Arama sonuçları herhangi bir depodan gelen metni gösterir; bu yüzden Content Security Policy sayfanın yalnızca kendi dosyalarını yükleyip çalıştırmasına izin verir.
+- **Telemetri.** Metriklere, trace'lere ve loglara sorgu, belge metni, dosya adı ya da URL girmez; hepsi yığının içinde kalır.
 - **Sınırlar.** Yüklemeler, indirmeler, dosyalar, metin, parçalar, bekleyen işler ve bir aramanın süresi sınırlıdır ([Limits and settings](docs/ingestion.md#limits-and-settings)).
 
 Ele alınan bütün tehditler ve alınan önlemler [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#untrusted-input) dosyasında listelenir.
@@ -325,11 +418,13 @@ Ele alınan bütün tehditler ve alınan önlemler [docs/ARCHITECTURE.md](docs/A
 | P1 | İçe alma: depolar ve belgeler, sözdizimine göre parçalar, yerel embedding, worker ve kuyruk | Tamamlandı |
 | P2 | Arama: anahtar kelime, vektör ve hibrit, iki birleştirme yöntemi, açıklamalar, aşama başına süre | Tamamlandı |
 | P3 | Web uygulaması: arama, açıklama, sıra haritası ve kaynaklar | Tamamlandı |
-
-Değerlendirme deneyleri, benchmark'lar ve bir Grafana yığını geliştiriliyor ve bu sürümde yok; onlar çalışana kadar burada hiçbir stratejinin diğerinden daha iyi sıraladığı söylenmiyor ([docs/STATUS.md](docs/STATUS.md)).
+| P4 | Değerlendirme: etiketli sorgu kümesi, deneyler, aralıklar, karşılaştırma sayfası, benchmark'lar | Tamamlandı |
+| P5 | Gözlemlenebilirlik: metrikler, trace'ler, yapılandırılmış loglar, Grafana dashboard'u | Tamamlandı |
 
 ### Bilinen sınırlamalar
 
+- **Tek bir derlemde ölçüldü.** Aynı konudaki on dört kütüphane üzerinde 53 sorgu. Sizin kodunuzda stratejilerin sırası farklı çıkabilir ([Limits of these numbers](docs/benchmarks.md#limits-of-these-numbers)).
+- **Başka sözcüklerle sorulan sorular zayıf.** Kodla ya da yorumlarıyla ortak kelimesi olmayan bir soru, strateji ne olursa olsun çoğu zaman doğru parçayı kaçırır ([By kind of query](docs/benchmarks.md#by-kind-of-query)).
 - **Sıra birleştirme uzlaşmayı öne alır.** Varsayılan ayarlarla, yalnızca bir tarafın bulduğu bir parça iki tarafın da bulduğu bir parçanın üstüne çıkamaz. Ağırlıklı birleştirmede böyle bir sınır yoktur ([Fusion](docs/search.md#fusion)).
 - **BM25 değil.** Anahtar kelime tarafında seyrek kelimeler sık geçenlerden daha fazla sayılmaz, uzun parçalar için de uzunluk düzeltmesi yapılmaz.
 - **İngilizce.** Metin araması yapılandırması da embedding modeli de İngilizcedir. Başka diller indekslenir ama kelime kökleri doğru bulunmaz.
@@ -338,7 +433,8 @@ Değerlendirme deneyleri, benchmark'lar ve bir Grafana yığını geliştiriliyo
 - **Dört programlama dili.** Diğer dillerdeki kod ve sözdizimi hatası olan dosyalar atlanır. Sabitlerin, değişkenlerin ve tip takma adlarının (type alias) kendi parçaları yoktur.
 - **Kaynak güncellenirken sonuçlar eski kalabilir.** Güncelleme başarıyla bitene kadar aramalar önceden indekslenmiş sürümü kullanır. Güncelleme başarısız olursa bu durum bir sonraki başarılı güncellemeye kadar sürer.
 - **Yalnızca herkese açık depolar.** Varsayılan dal okunur; dal seçimi ve bir Git sunucusunda oturum açma yoktur.
-- **Kaynaklar silinemez.** Ne sayfadan ne de API'den bir kaynağı kaldırmak henüz mümkün.
+- **Kaynaklar ve deneyler silinemez.** Bunları kaldırmak henüz ne sayfadan ne de API'den mümkün.
+- **Aynı anda tek iş.** Worker ya bir içe almayı ya da bir deneyi yürütür, ikisini birden yürütmez; böylece ölçülen süreler bozulmaz. Bekleyen kaynak önceliklidir: süren deney ona yol verir, ama en fazla iki kez.
 
 ## Proje yapısı
 
@@ -346,11 +442,11 @@ Değerlendirme deneyleri, benchmark'lar ve bir Grafana yığını geliştiriliyo
 rankwise/
 ├── backend/
 │   ├── src/rankwise/
-│   │   ├── api/           FastAPI uygulaması: sağlık kontrolü, kaynaklar ve arama
+│   │   ├── api/           FastAPI uygulaması: sağlık kontrolü, kaynaklar, arama ve deneyler
 │   │   ├── search/        Sorgu sözdizimi, adaylar, birleştirme, eşleşen kelimeler
 │   │   ├── ingest/        Kuyruk, worker, Git erişimi, parçalayıcılar, ayrıştırma süreci
 │   │   ├── embedding/     Sabitlenmiş model dosyaları ve ONNX ile embedding
-│   │   ├── evaluation/    Arama metrikleri: recall, MRR ve nDCG
+│   │   ├── evaluation/    Etiketli sorgu kümeleri, deneyler, metrikler ve aralıklar
 │   │   └── db/            Tablolar ve oturumlar
 │   ├── migrations/        Alembic migration'ları
 │   └── tests/             Birim ve entegrasyon testleri
@@ -359,8 +455,9 @@ rankwise/
 │   ├── corpus/            On dört açık kaynak projeden sabitlenmiş dosyalar, her biri kendi lisansıyla
 │   └── golden/            Bu derlem için yanıtları elle etiketlenmiş 53 sorgu
 ├── deploy/                Compose dosyası, Dockerfile'lar ve nginx yapılandırması
+│   └── observability/     Collector, Prometheus, Tempo ve dashboard'larıyla Grafana
 ├── scripts/               Çalışan bir yığın için smoke.sh
-├── docs/                  Mimari, arama, içe alma, durum, karar kayıtları, ekran görüntüleri
+├── docs/                  Mimari, arama, içe alma, benchmark'lar, gözlemlenebilirlik, karar kayıtları, ekran görüntüleri
 └── .github/workflows/     CI: backend, web, imajlar ve smoke testi
 ```
 
@@ -372,8 +469,10 @@ Belgeler İngilizcedir.
 |---|---|
 | [docs/search.md](docs/search.md) | Arama API'si: sorgu sözdizimi, iki taraf, birleştirme hesabı, filtreler, yanıt, süreler, hatalar, ayarlar |
 | [docs/ingestion.md](docs/ingestion.md) | Kaynaklar: neyin kabul edildiği, aşamalar, kod ve metin parçaları, parça anahtarları, embedding, sınırlar ve ayarlar |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Hedef tasarım, dağıtım, worker ve kuyruğu, güvenilmeyen girdi, veri modeli |
-| [docs/STATUS.md](docs/STATUS.md) | Neyin bittiği, neyin sürdüğü |
+| [docs/benchmarks.md](docs/benchmarks.md) | Varyant başına kalite ve gecikme, aralıklar, sorgu türleri, aşamalar, indeks boyutları, yöntem, yeniden üretme, kendi deneyleriniz ve sorgu kümeleriniz |
+| [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) | Dashboard, trace'ler, bütün metrikler, loglar, hiçbir zaman kaydedilmeyenler, ayarlar, ölçülen ek yük |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Tasarım, dağıtım, worker ve kuyruğu, güvenilmeyen girdi, değerlendirme, veri modeli |
+| [docs/STATUS.md](docs/STATUS.md) | Fazlar ve açık sorular |
 | [docs/adr/](docs/adr/) | Karar kayıtları: [0001](docs/adr/0001-rank-based-fusion.md) sıraya dayalı birleştirme, [0002](docs/adr/0002-syntax-aware-code-chunks.md) sözdizimine göre kod parçaları, [0003](docs/adr/0003-local-embeddings.md) yerel embedding |
 | [demo/corpus](demo/corpus/README.md) | Demo derlemindeki her dosyanın kaynağı, commit'i ve lisansı |
 | [demo/golden](demo/golden/README.md) | Etiketli sorgu kümesi: format, parça anahtarları ve etiketleme kuralları |

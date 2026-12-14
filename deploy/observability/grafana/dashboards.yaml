@@ -1,0 +1,9 @@
+apiVersion: 1
+
+providers:
+  - name: rankwise
+    folder: Rankwise
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

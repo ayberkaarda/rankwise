@@ -2,7 +2,6 @@
 
 import argparse
 import asyncio
-import logging
 import sys
 from collections.abc import Coroutine, Sequence
 from pathlib import Path
@@ -10,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from rankwise.config import Settings
 from rankwise.db.session import create_engine, create_session_factory
+from rankwise.telemetry import configure_logging
 
 if TYPE_CHECKING:
     from rankwise.evaluation.golden import GoldenSet
@@ -83,7 +83,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
     options = parser.parse_args(arguments)
 
     settings = Settings()
-    logging.basicConfig(level=settings.log_level, format="%(levelname)s [%(name)s] %(message)s")
+    configure_logging(f"rankwise-{options.command}", settings.log_level)
     match options.command:
         case "worker":
             _run(_worker(settings))

@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass
 from importlib.metadata import version
 from typing import Any
 
+from rankwise import telemetry
 from rankwise.config import Settings
 from rankwise.db.models import IngestStage, SourceKind
 from rankwise.embedding import Embedder, FloatArray
@@ -112,38 +113,46 @@ class Pipeline:
             claim,
             self._ingest,
             activity="Ingestion",
+            observation=telemetry.observe_ingestion(claim.source_id, claim.kind),
             limits=JobLimits(
                 self._settings.worker_lease_seconds, self._settings.job_timeout_seconds
             ),
         )
 
-    async def _ingest(self, claim: Claim) -> None:
-        content = await self._load(claim)
+    async def _ingest(self, claim: Claim) -> str:
+        """Return how it ended, for the metrics."""
+        with telemetry.observe_ingest_stage("fetch"):
+            content = await self._load(claim)
         if content.files is None:
-            logger.info("%s has not changed", claim.name)
+            logger.info("source %s has not changed", claim.source_id)
             await self._queue.confirm(claim)
-            return
-        drafts, interrupted = await self._parse(claim, content.files)
+            return "unchanged"
+        with telemetry.observe_ingest_stage("parse"):
+            drafts, interrupted = await self._parse(claim, content.files)
         if not drafts:
             raise IngestError(
                 "The files took too long to process"
                 if interrupted
                 else "The source contains no text to index"
             )
-        vectors = await self._embed(claim, drafts)
-        await self._queue.report_progress(claim, IngestStage.STORE, 0, len(drafts))
-        await self._queue.replace_chunks(
-            claim,
-            strategy=CHUNK_STRATEGY,
-            rows=[
-                _chunk_row(claim, draft, vector)
-                for draft, vector in zip(drafts, vectors, strict=True)
-            ],
-            commit_sha=content.commit_sha,
-            # An incomplete revision must not count as done when it is submitted again.
-            fingerprint=None if interrupted else content.fingerprint,
-            warning=_interruption_warning(interrupted) if interrupted else None,
-        )
+        with telemetry.observe_ingest_stage("embed"):
+            vectors = await self._embed(claim, drafts)
+        with telemetry.observe_ingest_stage("store"):
+            await self._queue.report_progress(claim, IngestStage.STORE, 0, len(drafts))
+            await self._queue.replace_chunks(
+                claim,
+                strategy=CHUNK_STRATEGY,
+                rows=[
+                    _chunk_row(claim, draft, vector)
+                    for draft, vector in zip(drafts, vectors, strict=True)
+                ],
+                commit_sha=content.commit_sha,
+                # An incomplete revision must not count as done when it is submitted again.
+                fingerprint=None if interrupted else content.fingerprint,
+                warning=_interruption_warning(interrupted) if interrupted else None,
+            )
+        telemetry.count_chunks(Counter(str(draft.kind) for draft in drafts))
+        return "incomplete" if interrupted else "ready"
 
     async def _load(self, claim: Claim) -> _Content:
         if claim.kind is SourceKind.DOC:
@@ -203,13 +212,13 @@ class Pipeline:
                         continue
                     if claim.kind is SourceKind.DOC:
                         raise
-                    logger.warning("%s: gave up on %r: %s", claim.name, file.path, error)
+                    logger.warning("source %s: gave up on a file: %s", claim.source_id, error)
                     interrupted += 1
                     continue
                 except UnusableFileError as error:
                     if claim.kind is SourceKind.DOC:
                         raise
-                    logger.info("%s: skipped %r: %s", claim.name, file.path, error)
+                    logger.debug("source %s: skipped a file: %s", claim.source_id, error)
                     skipped[str(error)] += 1
                     continue
                 skipped["A symbol or section is too large"] += found.oversized
@@ -226,8 +235,8 @@ class Pipeline:
                     raise IngestError("The source has too much text to index")
         await self._queue.report_progress(claim, IngestStage.PARSE, total, total)
         logger.info(
-            "%s: %d chunks from %d files, skipped: %s, interrupted: %d",
-            claim.name,
+            "source %s: %d chunks from %d files, skipped: %s, interrupted: %d",
+            claim.source_id,
             len(drafts),
             total,
             dict(+skipped) or "none",

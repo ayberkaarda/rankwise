@@ -2,6 +2,19 @@ name: rankwise
 
 x-database-url: &database-url postgresql+psycopg://rankwise:rankwise@db:5432/rankwise
 
+# Both processes work the same without a collector, so they do not wait for it.
+x-telemetry: &telemetry
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+  # Milliseconds.
+  OTEL_METRIC_EXPORT_INTERVAL: "5000"
+
+x-observability: &observability
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 256
+  cpus: 1
+
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -70,6 +83,7 @@ services:
       disable: true
     environment:
       RANKWISE_DATABASE_URL: *database-url
+      <<: *telemetry
     depends_on:
       seed:
         condition: service_completed_successfully
@@ -81,6 +95,7 @@ services:
       dockerfile: deploy/backend.Dockerfile
     environment:
       RANKWISE_DATABASE_URL: *database-url
+      <<: *telemetry
     ports:
       - "127.0.0.1:8480:8000"
     depends_on:
@@ -100,5 +115,97 @@ services:
       api:
         condition: service_healthy
 
+  otel-collector:
+    <<: *observability
+    image: rankwise-otel-collector
+    build: observability/otel-collector
+    mem_limit: 256m
+    ports:
+      - "127.0.0.1:4480:4318"
+    volumes:
+      - ./observability/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+
+  prometheus:
+    <<: *observability
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=3d
+      - --storage.tsdb.retention.size=512MB
+      - --enable-feature=exemplar-storage,created-timestamp-zero-ingestion
+    mem_limit: 512m
+    ports:
+      - "127.0.0.1:9480:9090"
+    volumes:
+      - ./observability/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+
+  tempo:
+    <<: *observability
+    image: grafana/tempo:3.1.2
+    command: ["-config.file=/etc/tempo.yaml"]
+    mem_limit: 512m
+    ports:
+      - "127.0.0.1:3482:3200"
+    volumes:
+      - ./observability/tempo.yaml:/etc/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    healthcheck:
+      test: ["CMD", "/tempo", "-health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+
+  grafana:
+    <<: *observability
+    image: grafana/grafana:13.3.3
+    environment:
+      # Whoever can open the port may look, and nobody can change anything: there is no account,
+      # and no way to log in. Dashboards and data sources come from the files below.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/rankwise.json
+      # It would otherwise fetch plugins, news and updates from the internet.
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_LOG_LEVEL: warn
+    mem_limit: 768m
+    ports:
+      - "127.0.0.1:3480:3000"
+    volumes:
+      - ./observability/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./observability/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/rankwise.yaml:ro
+      - ./observability/grafana/dashboards:/etc/grafana/dashboards:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      tempo:
+        condition: service_healthy
+
 volumes:
   db-data:
+  prometheus-data:
+  tempo-data:

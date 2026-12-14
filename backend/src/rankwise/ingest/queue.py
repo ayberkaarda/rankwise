@@ -26,6 +26,7 @@ from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import InstrumentedAttribute
 
+from rankwise import telemetry
 from rankwise.db.models import (
     Chunk,
     IngestStage,
@@ -266,6 +267,9 @@ class JobQueue:
                 # This run sees everything submitted before it.
                 resubmitted=False,
             )
+        telemetry.count_expired_leases(
+            "ingestion", retried=row is not None and row.was_abandoned, given_up=len(given_up)
+        )
         if row is None:
             return None
         return Claim(row.id, token, row.kind, row.uri, row.name, row.fingerprint)

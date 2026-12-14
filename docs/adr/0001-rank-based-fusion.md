@@ -89,6 +89,32 @@ That rule can give a flat side substantial influence even when its scores carry 
 Both options can be evaluated on the same binary relevance sets and reported separately.
 No retrieval quality or latency result is assumed by this decision.
 
+## Measured
+
+14 December 2026: 53 labelled queries over the demo corpus of 1,425 chunks, six variants fixed before the first
+run. The method and all numbers are in [benchmarks.md](../benchmarks.md).
+
+| Variant             | nDCG@10 | Difference to vector search, 95% interval |
+| ------------------- | ------- | ----------------------------------------- |
+| Vector              | 0.6057  |                                           |
+| Hybrid RRF, `k` 60  | 0.6058  | +0.0001 (-0.0705 to +0.0717)              |
+| Hybrid weighted 0.3 | 0.5841  | -0.0216 (-0.1137 to +0.0764)              |
+| Hybrid weighted 0.5 | 0.6416  | +0.0359 (-0.0271 to +0.1042)              |
+| Hybrid weighted 0.7 | 0.6731  | +0.0674 (+0.0252 to +0.1155)              |
+| Keyword             | 0.4933  | -0.1124 (-0.2261 to +0.0040)              |
+
+- RRF ties with vector search. It ranks 19 queries better, 17 worse and 17 the same.
+- The property described above costs results. For `ready-made logger that reports the error and how long until the
+  next try`, vector search has a right answer in second place and keyword search does not return it. RRF
+  puts it 14th, behind chunks that both sides returned.
+- Only weighted fusion with `alpha = 0.7` is shown to be better than vector search. The intervals are per comparison,
+  from one corpus.
+
+What follows for the default: it stays RRF, although RRF is not the best variant here. It has no weight that has to
+be tuned for each corpus, and 0.7 was the best of three weights on the same queries that it was judged by. A
+second corpus with the same result would be a reason to look at this again. Whoever has labelled queries should
+measure, and choose weighted fusion if it wins. Other values of `k` and other numbers of candidates have not been measured.
+
 ## Alternatives considered
 
 - Add raw keyword and vector scores directly: rejected because their scales differ.

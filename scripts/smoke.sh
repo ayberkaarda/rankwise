@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Checks a running Compose stack from the outside. Needs bash and curl.
+# Checks a running Compose stack from the outside. Needs bash and curl, and Docker Compose for the
+# logs. COMPOSE_PROJECT_NAME names the stack if it does not run under its usual name.
 set -euo pipefail
 
 web_url="${WEB_URL:-http://127.0.0.1:5480}"
 api_url="${API_URL:-http://127.0.0.1:8480}"
+prometheus_url="${PROMETHEUS_URL:-http://127.0.0.1:9480}"
+tempo_url="${TEMPO_URL:-http://127.0.0.1:3482}"
+grafana_url="${GRAFANA_URL:-http://127.0.0.1:3480}"
 wait_seconds="${SMOKE_WAIT_SECONDS:-120}"
 # Embedding the demo corpus is CPU work, which takes minutes on a small machine.
 ingest_wait_seconds="${SMOKE_INGEST_WAIT_SECONDS:-600}"
@@ -62,6 +66,63 @@ check_demo_corpus() {
   count="$(json_field chunk_count "$(fetch "$api_url/api/sources/$id")")"
   [[ "$count" == "$(json_field total "$body")" ]] || fail "chunk_count is $count, but: $body"
   pass "demo corpus is ingested: $count chunks, $body"
+}
+
+# Prints the whole number that a PromQL query returns, or 0 if it finds nothing.
+count_in_prometheus() {
+  local body
+  body="$(curl --silent --show-error --fail --max-time 10 --get "$prometheus_url/api/v1/query" \
+    --data-urlencode "query=$1")" || fail "Prometheus: request failed"
+  grep -oE '"[0-9]+"\]' <<<"$body" | tr -d '"]' || echo 0
+}
+
+# The hybrid searches of the API that ran every stage.
+count_searches() {
+  count_in_prometheus 'min(sum by (search_stage) (rankwise_search_stage_duration_seconds_count{job="rankwise-api",search_mode="hybrid"}))'
+}
+
+# The word is different in every run, so that old log lines cannot hide or cause a failure.
+word="smokeprobe$RANDOM$RANDOM"
+
+check_telemetry() {
+  local stage trace_id trace before missing deadline=$((SECONDS + wait_seconds))
+  before="$(count_searches)"
+  trace_id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  curl --silent --show-error --fail --max-time 10 --output /dev/null \
+    --header "traceparent: 00-$trace_id-00f067aa0ba902b7-01" \
+    "$web_url/api/search?q=retry+$word&mode=hybrid" || fail "search: request failed"
+
+  while true; do
+    missing=""
+    # 404 until the trace has arrived.
+    trace="$(curl --silent --max-time 10 "$tempo_url/api/traces/$trace_id")" || trace=""
+    for stage in search embed keyword vector fuse explain; do
+      [[ "$trace" == *"\"name\":\"$stage\""* ]] || missing+=" $stage"
+    done
+    [[ -n "$missing" ]] || break
+    ((SECONDS < deadline)) || fail "the trace $trace_id of a search lacks these spans:$missing"
+    sleep 1
+  done
+  [[ "$trace" != *"$word"* ]] || fail "the trace of a search contains its query"
+  pass "a search is traced with all of its stages: $trace_id"
+
+  until (($(count_searches) > before)); do
+    ((SECONDS < deadline)) || fail "the search was not counted in Prometheus"
+    sleep 1
+  done
+  pass "the stages of a search are measured in Prometheus"
+
+  until (($(count_in_prometheus 'sum(max_over_time(rankwise_experiment_duration_seconds_count{outcome="done"}[3d]))') > 0)); do
+    ((SECONDS < deadline)) || fail "the experiment was not counted in Prometheus"
+    sleep 1
+  done
+  # Its two thousand searches would hide those of people.
+  (($(count_in_prometheus 'sum(rankwise_search_duration_seconds_count{job!="rankwise-api"}) or vector(0)') == 0)) ||
+    fail "the searches of an experiment are counted like those of the API"
+  pass "the experiment is measured in Prometheus, and its searches are kept out"
+
+  fetch "$grafana_url/api/dashboards/uid/rankwise" >/dev/null || fail "Grafana has no dashboard"
+  pass "the dashboard is there without a login"
 }
 
 check_search() {
@@ -152,6 +213,20 @@ check_experiment() {
   pass "the default experiment is done: $(json_field query_count "$body") queries, $count variants"
 }
 
+# check_telemetry has searched for the word through the proxy.
+check_logs() {
+  local service logs compose_file
+  compose_file="$(dirname "${BASH_SOURCE[0]}")/../deploy/docker-compose.yml"
+  for service in web api worker; do
+    logs="$(docker compose --file "$compose_file" logs --no-color --no-log-prefix "$service" 2>&1)" ||
+      fail "the log of $service cannot be read: $logs"
+    [[ -n "$logs" ]] || fail "the log of $service is empty, is COMPOSE_PROJECT_NAME right?"
+    [[ "$logs" != *"$word"* ]] || fail "the log of $service contains the words of a search"
+    [[ "$service" == worker || "$logs" == *"/api/search"* ]] || fail "$service does not log searches"
+  done
+  pass "searches are logged without their words"
+}
+
 wait_for "$api_url/api/health"
 wait_for "$web_url/"
 
@@ -174,3 +249,5 @@ pass "unknown API route answers with the error format"
 check_demo_corpus
 for mode in keyword vector hybrid; do check_search "$mode"; done
 check_experiment
+check_telemetry
+check_logs

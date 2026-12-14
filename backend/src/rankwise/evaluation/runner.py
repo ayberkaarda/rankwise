@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from rankwise import telemetry
 from rankwise.config import Settings
 from rankwise.db.models import Chunk
 from rankwise.embedding import Embedder
@@ -76,17 +77,21 @@ class ExperimentRunner:
             claim,
             self._measure_or_step_aside,
             activity="The experiment",
+            observation=telemetry.observe_experiment(claim.job_id),
             limits=JobLimits(
                 self._settings.worker_lease_seconds, self._settings.job_timeout_seconds
             ),
         )
 
-    async def _measure_or_step_aside(self, claim: ExperimentClaim) -> None:
+    async def _measure_or_step_aside(self, claim: ExperimentClaim) -> str:
+        """Return how it ended, for the metrics."""
         try:
             await self._measure(claim)
         except _IngestionWaitingError:
-            logger.info("%s steps aside for an ingestion and starts over later", claim.name)
+            logger.info("experiment %s steps aside for an ingestion", claim.job_id)
             await self._queue.step_aside(claim)
+            return "stepped_aside"
+        return "done"
 
     async def _measure(self, claim: ExperimentClaim) -> None:
         plan = await self._queue.start(claim)
@@ -100,16 +105,18 @@ class ExperimentRunner:
 
         # It warms the caches up too, so its latencies are not used. The responses hold the text of
         # all results, so only their scores are kept.
-        scores = {
-            (variant.label, query.key): _score(query, await self._search(plan, variant, query))
-            async for variant, query in progress.searches(0)
-        }
+        with telemetry.observe_experiment_pass("quality", _IngestionWaitingError):
+            scores = {
+                (variant.label, query.key): _score(query, await self._search(plan, variant, query))
+                async for variant, query in progress.searches(0)
+            }
         await self._queue.check_source(plan.source)
         latencies: dict[tuple[str, str], list[float]] = {key: [] for key in scores}
         for number in range(1, TIMING_PASSES + 1):
-            async for variant, query in progress.searches(number):
-                response = await self._search(plan, variant, query)
-                latencies[variant.label, query.key].append(response.timings_ms.total)
+            with telemetry.observe_experiment_pass("timing", _IngestionWaitingError):
+                async for variant, query in progress.searches(number):
+                    response = await self._search(plan, variant, query)
+                    latencies[variant.label, query.key].append(response.timings_ms.total)
             await self._queue.check_source(plan.source)
 
         results = [
@@ -171,14 +178,17 @@ class ExperimentRunner:
 
     async def _search(self, plan: Plan, variant: Variant, query: PlannedQuery) -> SearchResponse:
         try:
-            return await search(
-                self._engine,
-                self._embedder,
-                query.text,
-                variant.search_config(plan.source.id),
-                limit=RESULTS,
-                timeout_seconds=self._settings.search_timeout_seconds,
-            )
+            # Thousands of them would bury the searches of people, and exporting them meanwhile
+            # would disturb the latencies. The experiment keeps its own measurements.
+            with telemetry.searches_unobserved():
+                return await search(
+                    self._engine,
+                    self._embedder,
+                    query.text,
+                    variant.search_config(plan.source.id),
+                    limit=RESULTS,
+                    timeout_seconds=self._settings.search_timeout_seconds,
+                )
         except SearchTimeoutError:
             raise ExperimentError(
                 f"The search for {query.key!r} with {variant.label!r} took too long"

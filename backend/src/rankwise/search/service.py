@@ -25,6 +25,7 @@ from sqlalchemy.dialects.postgresql import TSQUERY, aggregate_order_by
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from rankwise import telemetry
 from rankwise.db.models import Chunk, Source
 from rankwise.embedding import Embedder, FloatArray
 from rankwise.search.candidates import CandidateList, keyword_candidates, vector_candidates
@@ -73,6 +74,12 @@ class SearchTimeoutError(Exception):
     """The search took longer than its time budget."""
 
 
+_OUTCOMES: dict[type[BaseException], str] = {
+    EmbedderUnavailableError: "unavailable",
+    SearchTimeoutError: "timeout",
+}
+
+
 class _ChangedError(Exception):
     """An ingestion replaced a chunk while the search was using it."""
 
@@ -93,28 +100,29 @@ async def search(
     query = validate_query(query)
     if limit < 1:
         raise ValueError("limit must be at least 1")
-    if embedder is None and config.mode is not SearchMode.KEYWORD:
-        raise EmbedderUnavailableError
-    run = _Search(engine, embedder, query, config, limit, timeout_seconds)
-    try:
-        # The statement timeout alone would not cover the sum of all statements, nor waiting for a
-        # connection or the model.
-        async with asyncio.timeout(timeout_seconds) as deadline:
-            with run.timed("total"):
-                results = await run.results()
-    except TimeoutError as error:
-        if not deadline.expired():
-            raise
-        raise SearchTimeoutError from error
-    except (DBAPIError, ExceptionGroup) as error:
-        if not _is_statement_timeout(error):
-            raise
-        raise SearchTimeoutError from error
+    with telemetry.observe_search(config.mode, _fusion_of(config), _OUTCOMES):
+        if embedder is None and config.mode is not SearchMode.KEYWORD:
+            raise EmbedderUnavailableError
+        run = _Search(engine, embedder, query, config, limit, timeout_seconds)
+        try:
+            # The statement timeout alone would not cover the sum of all statements, nor waiting
+            # for a connection or the model.
+            async with asyncio.timeout(timeout_seconds) as deadline:
+                with run.timed("total"):
+                    results = await run.results()
+        except TimeoutError as error:
+            if not deadline.expired():
+                raise
+            raise SearchTimeoutError from error
+        except (DBAPIError, ExceptionGroup) as error:
+            if not _is_statement_timeout(error):
+                raise
+            raise SearchTimeoutError from error
     hybrid = config.mode is SearchMode.HYBRID
     return SearchResponse(
         query=query,
         mode=config.mode,
-        fusion=config.fusion if hybrid else None,
+        fusion=_fusion_of(config),
         k=limit,
         alpha=config.alpha if hybrid else None,
         rrf_k=config.rrf_k,
@@ -122,6 +130,10 @@ async def search(
         timings_ms=run.timings,
         results=results,
     )
+
+
+def _fusion_of(config: SearchConfig) -> FusionMethod | None:
+    return config.fusion if config.mode is SearchMode.HYBRID else None
 
 
 def _is_statement_timeout(error: Exception) -> bool:
@@ -145,6 +157,13 @@ class _Search:
         start = perf_counter()
         yield
         setattr(self.timings, stage, (perf_counter() - start) * 1000)
+
+    @contextmanager
+    def stage(self, name: str) -> Iterator[None]:
+        """A part of the search, with a span and a measurement around its timing."""
+        fusion = _fusion_of(self.config)
+        with telemetry.observe_search_stage(name, self.config.mode, fusion), self.timed(name):
+            yield
 
     async def results(self) -> list[SearchResult]:
         """Search on two connections, and again on one if an ingestion interfered.
@@ -230,14 +249,14 @@ class _Search:
     async def _embed(self) -> FloatArray | None:
         if self.embedder is None or self.config.mode is SearchMode.KEYWORD:
             return None
-        with self.timed("embed"):
+        with self.stage("embed"):
             loop = asyncio.get_running_loop()
             return await loop.run_in_executor(_INFERENCE, self.embedder.embed_query, self.query)
 
     async def _keyword(self, connection: AsyncConnection, query: KeywordQuery) -> CandidateList:
         if self.config.mode is SearchMode.VECTOR or query.match is None or query.rank is None:
             return _NO_CANDIDATES
-        with self.timed("keyword"):
+        with self.stage("keyword"):
             return await keyword_candidates(connection, query.match, query.rank, self.config)
 
     async def _vector(
@@ -245,7 +264,7 @@ class _Search:
     ) -> CandidateList:
         if embedding is None:
             return _NO_CANDIDATES
-        with self.timed("vector"):
+        with self.stage("vector"):
             return await vector_candidates(connection, embedding, query.required, self.config)
 
     def _fuse(self, keyword: CandidateList, vector: CandidateList) -> list[tuple[int, FusedHit]]:
@@ -259,7 +278,7 @@ class _Search:
             # The other side is empty, so this keeps the order and the ranks of the only one.
             hits = rrf_fuse(*sides, limit=self.limit)
         else:
-            with self.timed("fuse"):
+            with self.stage("fuse"):
                 if self.config.fusion is FusionMethod.RRF:
                     hits = rrf_fuse(*sides, k=self.config.rrf_k, limit=self.limit)
                 else:
@@ -270,7 +289,7 @@ class _Search:
         self, connection: AsyncConnection, query: KeywordQuery, hits: list[tuple[int, FusedHit]]
     ) -> list[SearchResult]:
         """Load the chunks of the hits and say why each one is there."""
-        with self.timed("explain"):
+        with self.stage("explain"):
             rows = await connection.execute(
                 select(*_RESULT_COLUMNS, *_matches(query))
                 .join(Source, Source.id == Chunk.source_id)

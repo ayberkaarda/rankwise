@@ -15,6 +15,7 @@ from rankwise.evaluation.queue import ExperimentQueue
 from rankwise.evaluation.runner import ExperimentRunner
 from rankwise.ingest.pipeline import Pipeline
 from rankwise.ingest.queue import JobQueue
+from rankwise.telemetry import telemetry
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +98,8 @@ async def run_worker(settings: Settings) -> None:
             ingestion_step(sources, Pipeline(settings, sources, embedder)),
             experiment_step(experiments, ExperimentRunner(settings, engine, experiments, embedder)),
         ]
-        await work(steps, settings.worker_poll_seconds)
+        async with telemetry("rankwise-worker"):
+            await work(steps, settings.worker_poll_seconds)
     except asyncio.CancelledError:
         logger.info("worker stopped")
     finally:

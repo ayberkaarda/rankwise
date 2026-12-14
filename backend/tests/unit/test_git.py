@@ -246,3 +246,15 @@ def test_git_has_limited_memory_file_size_and_error_output(probe: str) -> None:
     assert int(memory_kib) <= 256 * 1024
     assert int(file_blocks) * 512 <= 2 * LIMITS.max_download_bytes
     assert errors.startswith("pipe:")
+
+
+def test_the_address_and_the_words_of_the_server_stay_out_of_the_log() -> None:
+    errors = (
+        "remote: private words\n"
+        "fatal: unable to access 'https://git.example.com/owner/repo.git/': "
+        "Could not resolve host: git.example.com"
+    )
+
+    assert git._without_address(errors, "https://git.example.com/owner/repo.git") == (
+        "fatal: unable to access '<url>': Could not resolve host: <host>"
+    )

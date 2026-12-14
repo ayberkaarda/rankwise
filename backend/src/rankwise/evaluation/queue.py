@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from rankwise import telemetry
 from rankwise.db.models import (
     EvalQuery,
     EvalSet,
@@ -39,7 +40,7 @@ _INTERRUPTED = "The experiment was interrupted too many times"
 
 
 class ExperimentError(JobError):
-    """An expected failure of an experiment."""
+    """An expected failure of an experiment. The message names sources, queries and variants."""
 
 
 class EvalSetNotFoundError(LookupError):
@@ -166,7 +167,7 @@ class ExperimentQueue:
             .where(Source.status.not_in(_SOURCE_UNFINISHED))
         )
         async with self._session_factory.begin() as session:
-            await self._table.give_up(session, _failure(_INTERRUPTED))
+            given_up = await self._table.give_up(session, _failure(_INTERRUPTED))
             row = await self._table.claim(
                 session,
                 token,
@@ -175,6 +176,9 @@ class ExperimentQueue:
                 progress_done=0,
                 progress_total=0,
             )
+        telemetry.count_expired_leases(
+            "experiment", retried=row is not None and row.was_abandoned, given_up=len(given_up)
+        )
         if row is None:
             return None
         last_attempt = row.attempts >= self._table.max_attempts

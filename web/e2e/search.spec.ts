@@ -114,7 +114,9 @@ test('sources: progress, chunk counts and a new repository', async ({ page }) =>
   await page.goto('/');
   await page.getByRole('navigation').getByRole('link', { name: 'Sources' }).click();
   await expect(page.getByRole('heading', { name: 'Sources', level: 1 })).toBeVisible();
-  await page.getByRole('button', { name: 'Show chunks by kind' }).first().click();
+  // By name, because others may have added sources to a running stack. This one is always there.
+  const source = page.getByRole('row', { name: LIVE ? /^resilience/ : /^courier/ });
+  await source.getByRole('button', { name: 'Show chunks by kind' }).click();
   await expect(page.locator('.table .kinds')).toContainText('Function');
 
   // A running stack keeps its data. Only the mock takes a new source.

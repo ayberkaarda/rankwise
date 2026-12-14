@@ -10,7 +10,7 @@ import logging
 import time
 import uuid
 from collections.abc import Callable, Coroutine, Sequence
-from contextlib import suppress
+from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Protocol
@@ -21,6 +21,7 @@ from sqlalchemy.orm import InstrumentedAttribute
 
 from rankwise.db.models import Experiment, Source
 from rankwise.errors import JobError
+from rankwise.telemetry import JobRun
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +46,6 @@ class Claim(Protocol):
     def job_id(self) -> uuid.UUID: ...
     @property
     def token(self) -> uuid.UUID: ...
-    @property
-    def name(self) -> str: ...
 
 
 class JobTable:
@@ -86,10 +85,13 @@ class JobTable:
         eligible: ColumnElement[bool] | None = None,
         **values: Any,
     ) -> Row[Any] | None:
-        """Take the oldest waiting job, or one whose worker disappeared."""
+        """Take the oldest waiting job, or one whose worker disappeared.
+
+        Besides the columns asked for, the row says in `was_abandoned` which of the two it is.
+        """
         model = self._model
         following = (
-            select(model.id)
+            select(model.id, (model.status == _RUNNING).label("was_abandoned"))
             .where(
                 or_(
                     model.status == _QUEUED,
@@ -112,7 +114,10 @@ class JobTable:
         }
         return (
             await session.execute(
-                update(model).where(model.id == following.c.id).values(values).returning(*returning)
+                update(model)
+                .where(model.id == following.c.id)
+                .values(values)
+                .returning(*returning, following.c.was_abandoned)
             )
         ).one_or_none()
 
@@ -153,55 +158,68 @@ class JobLimits:
 async def run_job[C: Claim](
     queue: Queue[C],
     claim: C,
-    work: Callable[[C], Coroutine[Any, Any, None]],
+    work: Callable[[C], Coroutine[Any, Any, str]],
     *,
     activity: str,
+    observation: AbstractContextManager[JobRun],
     limits: JobLimits,
 ) -> None:
-    """Do the work and record a failure. `work` itself records its success.
+    """Do the work and record a failure. `work` itself records its success, and returns its outcome.
 
     Raises only if the database is unreachable or the task is cancelled. `activity` starts the
-    messages for the user, for example `Ingestion`.
+    messages for the user, for example `Ingestion`. The log names jobs by their id only.
     """
     started = time.monotonic()
     heartbeat = asyncio.create_task(_keep_lease(queue, claim, limits.lease_seconds))
-    try:
-        failure = await _attempt(claim, work, activity, limits.timeout_seconds)
-        if failure is None:
-            logger.info(
-                "%s of %s ended after %.1f s", activity, claim.name, time.monotonic() - started
-            )
-        else:
-            await queue.fail(claim, failure)
-    except ClaimLostError:
-        logger.info("%s of %s was taken over, its result is dropped", activity, claim.job_id)
-    except asyncio.CancelledError:
-        with suppress(ClaimLostError):
-            await queue.release(claim)
-        raise
-    finally:
-        heartbeat.cancel()
+    with observation as run:
+        try:
+            failure = await _attempt(claim, work, run, activity, limits.timeout_seconds)
+            if failure is None:
+                seconds = time.monotonic() - started
+                logger.info("%s %s ended after %.1f s", activity, claim.job_id, seconds)
+            else:
+                await queue.fail(claim, failure)
+        except ClaimLostError:
+            run.outcome = "superseded"
+            logger.info("%s %s was taken over, its result is dropped", activity, claim.job_id)
+        except asyncio.CancelledError:
+            run.outcome = "interrupted"
+            with suppress(ClaimLostError):
+                await queue.release(claim)
+            raise
+        finally:
+            heartbeat.cancel()
 
 
 async def _attempt[C: Claim](
-    claim: C, work: Callable[[C], Coroutine[Any, Any, None]], activity: str, timeout_seconds: float
+    claim: C,
+    work: Callable[[C], Coroutine[Any, Any, str]],
+    run: JobRun,
+    activity: str,
+    timeout_seconds: float,
 ) -> str | None:
     """Return None on success, or the message for the user."""
+    outcome = "failed"
     try:
         async with asyncio.timeout(timeout_seconds):
-            await work(claim)
+            outcome = await work(claim)
     except ClaimLostError:
         raise
     except JobError as error:
-        logger.warning("%s of %s failed: %s", activity, claim.job_id, error)
+        reason = str(error) if error.loggable else "its `error` says why"
+        logger.warning("%s %s failed: %s", activity, claim.job_id, reason)
         return str(error)
     except TimeoutError:
-        logger.warning("%s of %s exceeded the time limit", activity, claim.job_id)
+        outcome = "timeout"
+        logger.warning("%s %s exceeded the time limit", activity, claim.job_id)
         return f"{activity} took too long"
     except Exception:
-        logger.exception("%s of %s failed", activity, claim.job_id)
+        logger.exception("%s %s failed", activity, claim.job_id)
         return f"{activity} failed because of an internal error"
-    return None
+    else:
+        return None
+    finally:
+        run.outcome = outcome
 
 
 async def _keep_lease[C: Claim](queue: Queue[C], claim: C, lease_seconds: float) -> None:

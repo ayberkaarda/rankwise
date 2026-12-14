@@ -2,7 +2,9 @@ from rankwise.errors import JobError
 
 
 class IngestError(JobError):
-    """An expected failure of an ingestion."""
+    """An expected failure of an ingestion. The messages are fixed texts with limits in them."""
+
+    loggable = True
 
 
 class UnusableFileError(IngestError):
