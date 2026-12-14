@@ -1,6 +1,8 @@
 # Architecture
 
-The diagrams show the target design. [STATUS.md](STATUS.md) says how much of it exists.
+The diagrams show the target design. The evaluation harness and the telemetry in them do not exist yet;
+[STATUS.md](STATUS.md) says what does. [search.md](search.md) and [ingestion.md](ingestion.md) describe the two
+main paths from the outside.
 
 ## System
 
@@ -105,8 +107,9 @@ the experiment is queued once per version of the golden set.
 repository is its URL without `.git`, and that of a document is its file name. Submitting a source again
 re-ingests it. The worker compares a fingerprint of the content (commit SHA or file hash), the settings
 and versions that shape the chunks, and the model with the one stored next to the chunks, and stops
-there if they are equal. Otherwise it replaces all chunks of the source in one transaction, so a search
-sees the old or the new set. A failed update keeps the old chunks.
+there if they are equal. Otherwise it replaces all chunks of the source in one transaction, so no
+search sees a mixture. A failed update keeps the old chunks. Searches cover `ready` sources only, so a source is left
+out from the moment it is submitted again until its update has succeeded.
 
 **Queue.** The `source` row is the job. Experiments use the same protocol (`rankwise/jobs.py`). A worker claims it with `FOR UPDATE SKIP LOCKED` and writes a
 token and a lease, which it keeps extending. If the worker dies, the lease runs out and another worker

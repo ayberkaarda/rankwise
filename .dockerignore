@@ -13,6 +13,9 @@
 !web/tsconfig*.json
 !web/vite.config.ts
 !web/src
+!web/public
+!web/e2e
+!web/playwright.config.ts
 !deploy/nginx.conf
 
 **/.env*

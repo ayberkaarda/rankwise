@@ -1,0 +1,387 @@
+<div align="center">
+
+# Rankwise
+
+**Kaynak kod ve belgeler için, anahtar kelime aramasıyla vektör aramasını birleştiren ve yaptığı hesabı gösteren bir arama motoru: her sonuçta onu hangi tarafın, kaçıncı sırada bulduğunu ve oraya taşıyan toplamı görürsünüz. Kendi makinenizde, PostgreSQL ve CPU üzerinde çalışan küçük bir embedding modeliyle çalışır.**
+
+[English](README.md) | Türkçe
+
+[![CI](https://github.com/ayberkaarda/rankwise/actions/workflows/ci.yml/badge.svg)](https://github.com/ayberkaarda/rankwise/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+<img src="docs/images/app/01-search-hybrid.png" alt="Koyu temada Rankwise arama sayfası, hibrit modda add random jitter to the delay sorgusu: ilk sonuç Java'daki RetryPolicyBuilder.withJitter metodu; çubuğu 0,0164'lük anahtar kelime ve 0,0161'lik vektör parçasından oluşuyor, 0,0325'lik toplam açıkça yazılı ve kod alıntısında eşleşen kelimeler işaretli; sağdaki sıra haritası on sonucun anahtar kelime sırasını, birleşik sırasını ve vektör sırasını çizgilerle bağlıyor" width="900">
+
+</div>
+
+> **Yayın öncesi.** İçe alma, arama ve web uygulaması uçtan uca çalışıyor: Git depoları ve belgeler sözdizimine ve başlıklara göre parçalara ayrılıyor, vektörleri yerelde hesaplanıyor, anahtar kelimeyle, vektörle ya da ikisiyle birden aranıyor ve her sonuç sırasını açıklıyor. Hangi stratejinin daha iyi sıraladığını ölçecek bölüm hâlâ geliştiriliyor; bu yüzden bu sayfada öyle bir iddia yok. Ayrıntılar için [Proje durumu](#proje-durumu).
+
+**Göz atmaya değer:**
+
+- **Her puan elle doğrulanabilir.** Yanıt her tarafın sırasını, ham puanını ve katkısını taşır; sayfa da toplamı açıkça yazar: `1/(60 + 8) + 1/(60 + 1) = 0.0147 + 0.0164 = 0.0311`. Çubuklar da aynı sayılardan çizilir ([Response](docs/search.md#response)).
+- **Sıra birleştirmenin yapamadığı şey de yazılı.** Alışılmış 60 sabiti ve taraf başına 50 adayla, yalnızca bir tarafın bulduğu bir parça ne kadar iyi olursa olsun iki tarafın da bulduğu bir parçanın üstüne çıkamaz. Karar kaydı bunu hesabıyla gösterir; sayfada ağırlıklı birleştirmeye geçince fark görülür ([ADR-0001](docs/adr/0001-rank-based-fusion.md#one-sided-and-two-sided-hits)).
+- **Vurgular, eşleşmeyi yapan ayrıştırıcıdan gelir.** İşaretlenen kelimelerin yerini tarayıcı tahmin etmez, PostgreSQL'in kendi metin ayrıştırıcısı ve sözlükleri bulur. Böylece `retrying` sorgusu `retries` kelimesini işaretler, bir ifade de yalnızca gerçekten geçtiği yerde işaretlenir ([Response](docs/search.md#response)).
+- **Kod 50. satırdan değil, fonksiyon sınırından bölünür.** tree-sitter; Python, TypeScript, Go ve Java kodunu fonksiyonlara, metotlara ve tiplere ayırır. Her parça kaynaktaki tam satırlardan oluşur ve yeniden içe alındığında değişmeyen, `go-retry/backoff.go#WithJitter` gibi okunabilir bir anahtar taşır ([Chunk keys](docs/ingestion.md#chunk-keys), [ADR-0002](docs/adr/0002-syntax-aware-code-chunks.md)).
+- **İndeks de kuyruk da PostgreSQL.** Tam metin, vektörler ve işler tek bir veritabanında durur. Bir worker, kaynağı `FOR UPDATE SKIP LOCKED` ile üstlenir, süreli bir hak (lease) alır ve her yazmada kendi token'ını belirtir. Böylece hakkını kaybetmiş bir worker daha yeni bir işin üzerine yazamaz; yeni parçalar da eskilerinin yerini tek bir transaction içinde alır ([Ingestion](docs/ARCHITECTURE.md#ingestion)).
+- **Depolara güvenilmez.** Git yalnızca denetlenmiş genel adreslere bağlanır, yönlendirmeleri izlemez ve hiçbir dosyayı diske açmaz (checkout yapmaz). Her dosya, kimlik bilgisi taşımayan ayrı bir süreçte, süre sınırıyla ve Linux'ta bellek sınırıyla ayrıştırılır ([Untrusted input](docs/ARCHITECTURE.md#untrusted-input)).
+- **API anahtarı da ağ da gerekmez.** Model, sürümü ve SHA-256 değeriyle sabitlenmiştir; imaj derlenirken indirilir, yüklenirken yeniden doğrulanır. Sonrasında internet yalnızca depo eklerken gerekir ([ADR-0003](docs/adr/0003-local-embeddings.md)).
+
+## Demo
+
+<img src="docs/images/app/demo.webp" alt="Rankwise kaydı: stop retrying after a maximum number of attempts sorgusu yazılıyor ve hibrit modda yanıtlanıyor, bir sonuç sıra haritasında izleniyor, mod anahtar kelimeye, vektöre ve yeniden hibride geçiyor, ağırlıklı birleştirme sonuçların yerini değiştiriyor, denge vektör tarafına doğru sürükleniyor, yalnızca vektör aramasının bulduğu bir sonuç gösteriliyor ve kaynaklar sayfası demo derleminin parçalarını türlerine göre listeliyor" width="900">
+
+Kayıt, birlikte gelen demo derlemiyle çalışan gerçek uygulamayı gösterir. Aynı soru önce sıra birleştirmeyle, sonra tek tek iki tarafla, ardından ağırlıklı birleştirmeyle sıralanır ve sonuçlar yeni yerlerine kayar. `WithMaxTries` sonucunu yalnızca vektör tarafı bulur: sıra birleştirme onu ilk onun dışında bırakır, ağırlıklı birleştirme listeye sokar.
+
+## Özellikler
+
+- **Üç arama modu.** PostgreSQL tam metin araması üzerinde `ts_rank_cd` ile anahtar kelime araması, pgvector ile vektör araması ve ikisini aynı anda çalıştıran hibrit arama ([docs/search.md](docs/search.md)).
+- **Birleştirmenin iki yolu.** Yalnızca sıralara bakan karşılıklı sıra birleştirme (reciprocal rank fusion, RRF) ve puanları normalize eden, dengesi sürüklenerek ayarlanan ağırlıklı birleştirme.
+- **Her sonuç için açıklama.** Her tarafın sırası, ham puanı ve katkısı, eşleşen terimler ve metindeki yerleri, bir de ne olduğunu söyleyen kısa bir cümle: "Vector only" ya da "Both sides agree" gibi.
+- **Sıra haritası.** İlk on sonuç, anahtar kelime ve vektör sıralarına giden çizgilerle. Bir sonucun üzerine gelince onun çizgileri öne çıkar.
+- **Sorgu sözdizimi.** `"bir ifade"` zorunludur, `-kelime` dışlanır, `OR` seçenekleri ayırır; düz kelimeler isteğe bağlıdır, yani eksik tek bir kelime sonuçları boşaltmaz. İfadeler ve dışlamalar vektör tarafı için de geçerlidir ([Query syntax](docs/search.md#query-syntax)).
+- **Depolar ve belgeler.** Herkese açık Git depoları URL ile, Markdown, PDF ve metin dosyaları yüklenerek eklenir; hem sayfadan hem API'den ([docs/ingestion.md](docs/ingestion.md)).
+- **Arka planda içe alma.** Ayrı bir worker indirir, ayrıştırır, vektörleri hesaplar ve kaydeder; kaynaklar sayfası ilerlemeyi gösterir. Zaten indekslenmiş bir commit yeniden gönderilirse baştan işlenmez.
+- **Aşama başına süre.** Her yanıt; embedding'in, iki aramanın, birleştirmenin ve açıklamanın sunucuda ne kadar sürdüğünü söyler.
+- **Bağlantısı verilebilen sıralama.** Sorgu, mod, birleştirme, denge ve kaynak sayfa adresinde durur; geri düğmesi adım adım öncekilere döner.
+- **Okunmak için tasarlandı.** Koyu ve açık tema, telefon düzeni, klavye ve ekran okuyucu desteği; hareketi kapatanlar için animasyonsuz görünüm. Tarayıcı testleri iki temayı iki genişlikte axe ile denetler.
+- **Demo derlemi.** Yeniden deneme, hız sınırlama ve devre kesici konularında on dört açık kaynak projeden seçilmiş dosyalar; 1.425 parça, ilk açılışta içe alınır ([demo/corpus](demo/corpus/README.md)).
+
+Hedef dışı olanlar: sonuçlardan yanıt metni üretmek ve hizmeti birden çok kullanıcıya sunmak. Rankwise parçaları bulur ve neden bulduğunu açıklar.
+
+## Mimari
+
+```mermaid
+flowchart TB
+  subgraph Clients
+    UI["Web app<br/>React + TypeScript"]
+    CLI["curl / scripts"]
+  end
+  subgraph Server["API (FastAPI)"]
+    Q["Search<br/>keyword and vector at the same time"]
+    EQ["Query embedding<br/>ONNX Runtime"]
+    FU["Fusion and explanation<br/>RRF or weighted"]
+    SRC["Sources<br/>accepts and limits"]
+  end
+  subgraph PG["PostgreSQL 16 + pgvector"]
+    CH[("chunk<br/>text, tsvector (GIN), vector (HNSW)")]
+    JOB[("source<br/>state and job queue")]
+  end
+  subgraph Work["Worker"]
+    ED["Chunk embedding<br/>ONNX Runtime"]
+    PAR["Parser process<br/>tree-sitter, Markdown, PDF"]
+    GIT["Git fetch<br/>nothing checked out"]
+  end
+  HOST["Public Git host"]
+
+  UI & CLI --> Q
+  UI & CLI --> SRC
+  Q --> EQ
+  Q --> FU
+  Q -- "top 50 per side" --> CH
+  SRC --> JOB
+  JOB -- "claim (SKIP LOCKED), lease" --> GIT
+  HOST -- https --> GIT
+  GIT --> PAR --> ED
+  ED -- "replace in one transaction" --> CH
+```
+
+**Tek bir hibrit sorgu**
+
+```mermaid
+sequenceDiagram
+  participant U as Web app
+  participant A as API
+  participant E as Embedding model
+  participant P as PostgreSQL
+  U->>A: GET /api/search?q=...&mode=hybrid
+  par keyword side
+    A->>P: parse the query, then ts_rank_cd over the GIN index, top 50
+    P-->>A: keyword candidates
+  and vector side
+    A->>E: embed the query
+    E-->>A: 384 numbers
+    A->>P: cosine distance over the HNSW index, top 50
+    P-->>A: vector candidates
+  end
+  A->>A: fuse: 1/(60 + keyword rank) + 1/(60 + vector rank)
+  A->>P: load the top k with matched terms and their positions
+  P-->>A: chunks
+  A-->>U: results, contributions per side, time per stage
+```
+
+Anahtar kelime tarafı PostgreSQL'in `ts_rank_cd` işlevini kullanır; bu, eşleşmelerin birbirine yakınlığına bakan bir sıralamadır (cover density). BM25 değildir: bir kelimenin ne kadar seyrek olduğunu da, bir parçanın diğerlerine göre ne kadar uzun olduğunu da bilmez. Veri modeli, worker ve tehdit modeli [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) dosyasında, kararlar [docs/adr/](docs/adr/) klasöründe.
+
+## Ekran görüntüleri
+
+Demo derlemiyle çalışan yığından, headless bir tarayıcıyla alınmıştır.
+
+### Hibrit arama
+
+Düz cümleyle sorulmuş bir soruya on sonuç. İlk sonuçta iki tarafın onu kaçıncı sıraya koyduğu, katkıların toplamı ve altında eşleşen kod satırları görülüyor.
+
+![add random jitter to the delay için hibrit arama: ilk sonuç RetryPolicyBuilder.withJitter; anahtar kelimede 1., vektörde 2. sırada; iki parçalı puan çubuğu, hesabı, kodda işaretlenmiş kelimeler ve sağda sıra haritası](docs/images/app/01-search-hybrid.png)
+
+### Açık tema
+
+Aynı sayfanın açık teması. Siz seçene kadar sayfa sistem ayarını izler.
+
+![Aynı hibrit arama açık temada; anahtar kelime için daha koyu amber, vektör için daha koyu mor](docs/images/app/02-search-light.png)
+
+### Ağırlıklı birleştirme
+
+Ağırlıklı birleştirme normalize edilmiş puanları toplar; her tarafın ne kadar sayılacağını denge belirler. Burada `Retry` fonksiyonu, anahtar kelimede en iyi eşleşme olduğu için ilk sıraya geçiyor.
+
+![stop retrying after a maximum number of attempts için %50 anahtar kelime, %50 vektör ağırlıklı birleştirme: Retry, anahtar kelimeden 0,500 ve vektörden 0,163 ile ilk sırada; sıra haritası 10 sonuçtan 2'sini yalnızca bir tarafın bulduğunu söylüyor](docs/images/app/03-weighted-fusion.png)
+
+### Yalnızca bir tarafın bulduğu sonuç
+
+`WithMaxTries` vektör tarafında üçüncü, anahtar kelime tarafının 50 adayı arasında ise yok. Çubuk eksik tarafın yerini boş bırakır, sıra haritası da tek çizgisini gösterir.
+
+![Vector only olarak işaretlenmiş 6. sonuç, WithMaxTries: çubuğun anahtar kelime parçası, no keyword rank yazılı, kesik çizgili boş bir kutu; sıra haritası 6. sıradan vektörde 3. sıraya giden tek çizgiyi öne çıkarıyor, altındaki süre paneli aşamaları listeliyor](docs/images/app/04-one-side-only.png)
+
+### Anahtar kelime modu
+
+Bir fonksiyonun tam adı. Tek taraf olunca toplanacak katkı da olmaz; çubuk ham puanı gösterir.
+
+![resilience kaynağında AsRetryError için anahtar kelime araması: 4 sonuç; ilki 1,800 puanla Go fonksiyonu AsRetryError, adı hem yorumunda hem imzasında işaretli](docs/images/app/05-keyword-mode.png)
+
+### Vektör modu
+
+Aynı soru, yalnızca anlamına göre. Sıralamayı belirlemeseler de sorgudaki kelimeler burada da işaretlenir.
+
+![stop retrying after a maximum number of attempts için vektör araması: go-retry README'sindeki MaxRetries bölümü 0,814 benzerlikle ilk sırada, ardından 0,798 ile stop_after_attempt.__call__ metodu geliyor](docs/images/app/06-vector-mode.png)
+
+### Sıra haritası
+
+Solda anahtar kelime sırası, ortada son sıra, sağda vektör sırası. 11 ile 50 arasındaki sıralar çizginin altındadır. Burada beşinci sonuç seçili: anahtar kelimede 2., vektörde 47. sırada.
+
+<img src="docs/images/app/07-rank-map.png" alt="On sonucun sıra haritası: amber çizgiler anahtar kelime sıralarından birleşik sıralara, mor çizgiler oradan vektör sıralarına gidiyor; 5. sıra, anahtar kelimede 2. ve vektörde 47. sıraya giden çizgileriyle öne çıkarılmış, diğer çizgiler soluk" width="376">
+
+### Kaynaklar
+
+İndekslenmiş olanlar; parça sayısı, diller ve commit ile. Bir kaynak açılınca parçaları türlerine göre görünür.
+
+![Kaynaklar sayfası: yüklenmiş ARCHITECTURE.md, sethvargo/go-retry deposu ve 1.425 parçalı demo derlemi resilience; açılmış halde 146 fonksiyon, 795 metot, 209 sınıf, 236 bölüm ve 39 paragraf görünüyor; sağda depo ya da belge ekleme formu](docs/images/app/08-sources.png)
+
+### Süren içe alma
+
+İndekslenmekte olan bir depo. Adımlar ve çubuk worker'ı izler.
+
+![failsafe-lib/failsafe indekslenirken kaynaklar sayfası: fetch ve parse bitmiş, embed 1.654 parçanın 992'sinde, store bekliyor; altında hazır olan üç kaynak listeleniyor](docs/images/app/09-ingestion.png)
+
+### Dar ekranlar
+
+390 piksel genişlikte ayarlar, sıra haritası ve süreler sonuçların üstünde birer satıra katlanır.
+
+<img src="docs/images/app/10-narrow.png" alt="390 piksel genişliğinde ekranda hibrit arama: mod düğmeleri genişliği dolduruyor, Settings, Rank map ve Time kısa birer özetle tek satıra katlanmış, ardından puan çubuğu ve hesabıyla ilk sonuç geliyor" width="390">
+
+## Teknoloji yığını
+
+| Bileşen | Yol | Yığın |
+|---|---|---|
+| api | [`backend/src/rankwise/api`](backend/src/rankwise/api) | Python 3.12, FastAPI, Pydantic, psycopg 3 üzerinde SQLAlchemy 2 (async) |
+| arama | [`backend/src/rankwise/search`](backend/src/rankwise/search) | PostgreSQL tam metin araması, pgvector, RRF ve ağırlıklı birleştirme |
+| worker | [`backend/src/rankwise/ingest`](backend/src/rankwise/ingest) | Git, tree-sitter (Python, TypeScript, Go, Java), pypdf, yalıtılmış ayrıştırma süreci |
+| embedding | [`backend/src/rankwise/embedding`](backend/src/rankwise/embedding) | CPU üzerinde ONNX Runtime, `BAAI/bge-small-en-v1.5` (384 boyut) |
+| veritabanı | [`backend/migrations`](backend/migrations) | pgvector'lü PostgreSQL 16, durum tutan tek bağımlılık; Alembic migration'ları |
+| web | [`web`](web) | React 19, TypeScript 6, Vite 8, wouter, valibot, lowlight üzerinden highlight.js; nginx ile sunulur |
+| testler | [`backend/tests`](backend/tests), [`web/e2e`](web/e2e) | pytest, Hypothesis, Vitest, Testing Library, axe ile Playwright |
+| derleme ve CI | [`deploy`](deploy), [`.github/workflows`](.github/workflows) | Docker Compose, uv, npm, Ruff, mypy, ESLint, Prettier, GitHub Actions |
+
+## Hızlı başlangıç
+
+**Gereksinimler:** Docker ve Docker Compose. İlk derleme; temel imajlar, paketler ve embedding modeli için internet ister.
+
+```sh
+git clone https://github.com/ayberkaarda/rankwise.git
+cd rankwise
+docker compose -f deploy/docker-compose.yml up --build --detach --wait
+bash scripts/smoke.sh
+```
+
+Compose; PostgreSQL'i, API'yi, bir worker'ı ve web uygulamasını başlatır, demo derlemini de kuyruğa ekler. `scripts/smoke.sh` çalışan yığını kontrol eder ve derlem indekslenene kadar bekler; bu iş işlemcide yapılır ve masaüstü bir makinede yaklaşık iki dakika, küçük ya da meşgul bir makinede daha uzun sürer. Ardından <http://localhost:5480> adresini açın.
+
+| Servis | Adres |
+|---|---|
+| Web uygulaması | <http://localhost:5480> |
+| API | <http://localhost:8480/api/health> |
+| API başvurusu | <http://localhost:8480/api/docs> (betiklerini bir CDN'den yükler) |
+| PostgreSQL | `127.0.0.1:55480` |
+
+Komut satırından arayın:
+
+```sh
+# Hybrid search with rank fusion, the default
+curl -s -G http://localhost:8480/api/search \
+  --data-urlencode 'q=stop retrying after a maximum number of attempts' -d k=3
+
+# Weighted fusion, 70 % vector
+curl -s -G http://localhost:8480/api/search \
+  --data-urlencode 'q=stop retrying after a maximum number of attempts' \
+  -d fusion=weighted -d alpha=0.7 -d k=3
+
+# Keyword search only, with a required phrase and an excluded word
+curl -s -G http://localhost:8480/api/search \
+  --data-urlencode 'q="exponential backoff" -jitter' -d mode=keyword -d k=3
+```
+
+Kendi kaynaklarınızı ekleyin; burada bir depo ve bir belge:
+
+```sh
+# Both answer 202 with the id of the source
+curl -s http://localhost:8480/api/sources -H 'Content-Type: application/json' \
+  -d '{"kind": "repo", "uri": "https://github.com/sethvargo/go-retry"}'
+curl -s http://localhost:8480/api/sources -F file=@docs/ARCHITECTURE.md
+
+# All sources, and the progress of one (use an id returned above)
+curl -s http://localhost:8480/api/sources
+curl -s http://localhost:8480/api/sources/<source-id>/status
+```
+
+Yığını durdurup verilerini silin:
+
+```sh
+docker compose -f deploy/docker-compose.yml down --volumes
+```
+
+### Kaynaktan çalıştırma
+
+[uv](https://docs.astral.sh/uv/), Node.js 24, Git ve veritabanı için Docker gerekir. Her blok, deponun kökünden başlayarak kendi terminalinde çalışır.
+
+```sh
+# API on port 8480
+docker compose -f deploy/docker-compose.yml up --detach --wait db
+cd backend
+uv sync
+uv run python -m rankwise.embedding.artifacts   # downloads the pinned model into .models/
+uv run alembic upgrade head
+uv run uvicorn --factory rankwise.api.app:create_app --port 8480 --loop asyncio:SelectorEventLoop
+```
+
+```sh
+# Worker
+cd backend
+uv run rankwise seed-demo   # queues the demo corpus
+uv run rankwise worker      # ingests whatever is queued
+```
+
+```sh
+# Web app on port 5480, passes /api on to port 8480
+cd web
+npm ci
+npm run dev
+```
+
+`--loop` seçeneği yalnızca Windows'ta gerekir; psycopg orada varsayılan olay döngüsünü kullanamaz. Ayarlar [docs/search.md](docs/search.md#settings) ve [docs/ingestion.md](docs/ingestion.md#limits-and-settings) dosyalarında listelenir.
+
+## Testleri çalıştırma
+
+```sh
+docker compose -f deploy/docker-compose.yml up --detach --wait db
+
+cd backend
+uv sync
+uv run python -m rankwise.embedding.artifacts   # once
+uv run ruff check && uv run ruff format --check && uv run mypy
+export RANKWISE_TEST_DATABASE_URL=postgresql+psycopg://rankwise:rankwise@127.0.0.1:55480/rankwise
+uv run pytest                # all tests
+uv run pytest tests/unit     # needs neither the database nor the model
+
+cd ../web
+npm ci
+npm run lint && npm run format:check && npm run typecheck && npm test && npm run build
+npx playwright install --only-shell chromium   # once
+npm run e2e                                    # headless, against the build with a mocked API
+RANKWISE_WEB_URL=http://127.0.0.1:5480 npm run e2e   # the same tests against a fresh running stack
+```
+
+Entegrasyon testleri o sunucuda kendi veritabanlarını oluşturup siler; değişken tanımlı değilse başarısız olur. Sistem sınırlarını deneyen birkaç test yalnızca Linux'ta çalışır, diğer sistemlerde atlanır.
+
+## CI
+
+Tek bir workflow, `CI`, pull request'lerde ve `main` dalına yapılan push'larda salt okunur bir token ile çalışır:
+
+- **backend:** Ruff, biçim denetimi, katı modda mypy; ardından pgvector'lü PostgreSQL ve gerçek embedding modeliyle bütün testler.
+- **web:** Node.js 24 üzerinde ESLint, Prettier, tip denetimi, birim testleri, derleme ve headless tarayıcı testleri.
+- **images and smoke test:** kabuk betiklerini ShellCheck ile denetler, iki imajı derler, bütün Compose yığınını başlatır ve demo derlemi içe alınana kadar bekleyen `scripts/smoke.sh` betiğini çalıştırır.
+
+## Güvenlik notları
+
+Rankwise kendi makinenizde çalışmak için tasarlandı. **Giriş ekranı yoktur:** porta ulaşan herkes her şeyde arama yapabilir ve kaynak ekleyebilir.
+
+- **Yalnızca loopback.** Compose; web uygulamasını, API'yi ve PostgreSQL'i `127.0.0.1` adresine bağlar. Veritabanı parolası sabit bir demo değeridir ve servisler superuser olarak bağlanır. Başka biri erişebilmeden önce ikisini de değiştirin ve öne kimlik doğrulaması yapan bir reverse proxy koyun.
+- **Depo adresleri.** Yalnızca genel bir host adına `https` ile, kimlik bilgisi olmadan. Çözümlenen her adres genel olmalıdır ve Git denetlenen adreslere sabitlenir; böylece ikinci bir DNS yanıtı onu iç ağdaki bir servise yönlendiremez. Yönlendirmeler reddedilir.
+- **Depo içeriği.** Commit, çalışma dizini olmayan (bare) bir depodan okunur. Hiçbir dosya diske açılmaz; bu yüzden hook'ların, filtrelerin, submodule'lerin ve sembolik bağların etkisi olmaz.
+- **Dosyalar.** Her biri, kimlik bilgisi taşımayan bir alt süreçte, süre sınırıyla ve Linux'ta 1 GiB bellek sınırıyla ayrıştırılır. Bu sürecin ağ erişimi ise hâlâ vardır.
+- **Sayfa.** Arama sonuçları herhangi bir depodan gelen metni gösterir; bu yüzden Content Security Policy sayfanın yalnızca kendi dosyalarını yükleyip çalıştırmasına izin verir.
+- **Sınırlar.** Yüklemeler, indirmeler, dosyalar, metin, parçalar, bekleyen işler ve bir aramanın süresi sınırlıdır ([Limits and settings](docs/ingestion.md#limits-and-settings)).
+
+Ele alınan bütün tehditler ve alınan önlemler [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#untrusted-input) dosyasında listelenir.
+
+## Proje durumu
+
+| Faz | Kapsam | Durum |
+|---|---|---|
+| P0 | İskelet: API, veritabanı şeması, web sayfası, Compose yığını, CI | Tamamlandı |
+| P1 | İçe alma: depolar ve belgeler, sözdizimine göre parçalar, yerel embedding, worker ve kuyruk | Tamamlandı |
+| P2 | Arama: anahtar kelime, vektör ve hibrit, iki birleştirme yöntemi, açıklamalar, aşama başına süre | Tamamlandı |
+| P3 | Web uygulaması: arama, açıklama, sıra haritası ve kaynaklar | Tamamlandı |
+
+Değerlendirme deneyleri, benchmark'lar ve bir Grafana yığını geliştiriliyor ve bu sürümde yok; onlar çalışana kadar burada hiçbir stratejinin diğerinden daha iyi sıraladığı söylenmiyor ([docs/STATUS.md](docs/STATUS.md)).
+
+### Bilinen sınırlamalar
+
+- **Sıra birleştirme uzlaşmayı öne alır.** Varsayılan ayarlarla, yalnızca bir tarafın bulduğu bir parça iki tarafın da bulduğu bir parçanın üstüne çıkamaz. Ağırlıklı birleştirmede böyle bir sınır yoktur ([Fusion](docs/search.md#fusion)).
+- **BM25 değil.** Anahtar kelime tarafında seyrek kelimeler sık geçenlerden daha fazla sayılmaz, uzun parçalar için de uzunluk düzeltmesi yapılmaz.
+- **İngilizce.** Metin araması yapılandırması da embedding modeli de İngilizcedir. Başka diller indekslenir ama kelime kökleri doğru bulunmaz.
+- **Adlar tek kelimedir.** `withJitter` anahtar kelime tarafı için tek kelimedir, yani `jitter` onu orada bulmaz. Bir dosya yolu da tek kelimedir; bu yüzden bir klasör adı içindeki dosyaları seçmez ([Query syntax](docs/search.md#query-syntax)).
+- **Uzun parçaların vektörü eksiktir.** Model 512 token okur. Demo derlemindeki 1.425 parçanın 39'u daha uzundur ve vektörleri yalnızca baş kısımlarını kapsar.
+- **Dört programlama dili.** Diğer dillerdeki kod ve sözdizimi hatası olan dosyalar atlanır. Sabitlerin, değişkenlerin ve tip takma adlarının (type alias) kendi parçaları yoktur.
+- **Güncellenen kaynak sonuçlarda görünmez.** Yeniden gönderilen bir kaynak, güncellemesi başarıyla bitene kadar sonuçlardan çıkar. Güncelleme başarısız olursa bir sonraki başarılı güncellemeye kadar dışarıda kalır.
+- **Yalnızca herkese açık depolar.** Varsayılan dal okunur; dal seçimi ve bir Git sunucusunda oturum açma yoktur.
+- **Kaynaklar silinemez.** Ne sayfadan ne de API'den bir kaynağı kaldırmak henüz mümkün.
+
+## Proje yapısı
+
+```text
+rankwise/
+├── backend/
+│   ├── src/rankwise/
+│   │   ├── api/           FastAPI uygulaması: sağlık kontrolü, kaynaklar ve arama
+│   │   ├── search/        Sorgu sözdizimi, adaylar, birleştirme, eşleşen kelimeler
+│   │   ├── ingest/        Kuyruk, worker, Git erişimi, parçalayıcılar, ayrıştırma süreci
+│   │   ├── embedding/     Sabitlenmiş model dosyaları ve ONNX ile embedding
+│   │   ├── evaluation/    Arama metrikleri: recall, MRR ve nDCG
+│   │   └── db/            Tablolar ve oturumlar
+│   ├── migrations/        Alembic migration'ları
+│   └── tests/             Birim ve entegrasyon testleri
+├── web/                   Birim testleriyle React uygulaması, e2e/ içinde Playwright testleri
+├── demo/
+│   ├── corpus/            On dört açık kaynak projeden sabitlenmiş dosyalar, her biri kendi lisansıyla
+│   └── golden/            Bu derlem için yanıtları elle etiketlenmiş 53 sorgu
+├── deploy/                Compose dosyası, Dockerfile'lar ve nginx yapılandırması
+├── scripts/               Çalışan bir yığın için smoke.sh
+├── docs/                  Mimari, arama, içe alma, durum, karar kayıtları, ekran görüntüleri
+└── .github/workflows/     CI: backend, web, imajlar ve smoke testi
+```
+
+## Dokümantasyon
+
+Belgeler İngilizcedir.
+
+| Belge | İçerik |
+|---|---|
+| [docs/search.md](docs/search.md) | Arama API'si: sorgu sözdizimi, iki taraf, birleştirme hesabı, filtreler, yanıt, süreler, hatalar, ayarlar |
+| [docs/ingestion.md](docs/ingestion.md) | Kaynaklar: neyin kabul edildiği, aşamalar, kod ve metin parçaları, parça anahtarları, embedding, sınırlar ve ayarlar |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Hedef tasarım, dağıtım, worker ve kuyruğu, güvenilmeyen girdi, veri modeli |
+| [docs/STATUS.md](docs/STATUS.md) | Neyin bittiği, neyin sürdüğü |
+| [docs/adr/](docs/adr/) | Karar kayıtları: [0001](docs/adr/0001-rank-based-fusion.md) sıraya dayalı birleştirme, [0002](docs/adr/0002-syntax-aware-code-chunks.md) sözdizimine göre kod parçaları, [0003](docs/adr/0003-local-embeddings.md) yerel embedding |
+| [demo/corpus](demo/corpus/README.md) | Demo derlemindeki her dosyanın kaynağı, commit'i ve lisansı |
+| [demo/golden](demo/golden/README.md) | Etiketli sorgu kümesi: format, parça anahtarları ve etiketleme kuralları |
+
+## Katkı
+
+Bu kişisel bir portfolyo projesidir ve şu an dışarıdan katkıya açık değildir; issue'lar ve öneriler memnuniyetle karşılanır. Çalışma düzeni: her değişiklik için bir dal, küçük ve odaklı commit'ler, birleştirmeden önce yeşil CI.
+
+## Lisans
+
+[MIT Lisansı](LICENSE) ile yayımlanmıştır. [`demo/corpus`](demo/corpus/README.md) içindeki dosyalar kendi projelerinin lisanslarını korur; web uygulamasının yazı tipleri [SIL Open Font License](web/public/fonts/OFL.txt) altındadır.

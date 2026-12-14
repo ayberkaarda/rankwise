@@ -1,0 +1,117 @@
+/* Rankwise design tokens. Dark is the default theme; light is a full second set.
+   Resolution order: explicit data-theme on any element, then the OS preference, then dark. */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* surfaces */
+  --bg: #141918; /* page */
+  --surface: #1b2120; /* code blocks, chart ground, inputs */
+  --raised: #262e2c; /* selected segment, hover wash, tooltip */
+  --line: #313a38; /* hairlines, chart grid */
+  --line-strong: #74837e; /* control borders, chart baseline (3:1) */
+
+  /* ink */
+  --ink: #e9eeec;
+  --ink-2: #a9b4b0;
+  --on-accent: #0c1413;
+
+  /* the single accent: primary action, links, focus, current page */
+  --accent: #4cc7c9;
+  --accent-hover: #71d8d9;
+
+  /* series: the two retrievers. Never used for anything else */
+  --kw: #c4942a;
+  --kw-tint: #4a3c18; /* matched-term background */
+  --on-kw: #17140a;
+  --vec: #8c7cf2;
+  --vec-tint: #322e58;
+  --on-vec: #0f0c20;
+  --fused: #c9d2cf; /* hybrid variants in experiment charts */
+
+  /* status: only ever with an icon and a word */
+  --ok: #79c97a;
+  --running: #74b4f5;
+  --waiting: #a9b4b0;
+  --failed: #ff8c82;
+  --failed-tint: #3a2422;
+
+  --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #f2f5f4;
+  --raised: #e1e8e6;
+  --line: #d6dedb;
+  --line-strong: #74817d;
+  --ink: #151b19;
+  --ink-2: #53605c;
+  --on-accent: #ffffff;
+  --accent: #0a6c74;
+  --accent-hover: #07555c;
+  --kw: #a97800;
+  --kw-tint: #fbe6ad;
+  --on-kw: #17140a;
+  --vec: #6b55d9;
+  --vec-tint: #e4dffb;
+  --on-vec: #ffffff;
+  --fused: #46524e;
+  --ok: #24702b;
+  --running: #1c5fb0;
+  --waiting: #53605c;
+  --failed: #b3261e;
+  --failed-tint: #fbe9e7;
+  --shadow-pop: 0 8px 24px rgba(21, 27, 25, 0.18);
+}
+
+/* Optional: follow the OS until the user picks a theme. Put data-theme on <html> once they do.
+   Copy the light block above into:
+   @media (prefers-color-scheme: light) { :root:not([data-theme]) { ... } } */
+
+:root {
+  /* type: one scale, five sizes */
+  --font-ui: 'Atkinson Hyperlegible Next', 'Segoe UI', system-ui, sans-serif;
+  --font-code: 'Atkinson Hyperlegible Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
+  --t-13: 0.8125rem; /* meta, table headers, axis labels; line-height 18px */
+  --t-14: 0.875rem; /* controls, code, table cells; line-height 20px */
+  --t-16: 1rem; /* body, why sentence, result title; line-height 24px */
+  --t-20: 1.25rem; /* query text, section headings, verdict; line-height 28px */
+  --t-28: 1.75rem; /* page title, rank numeral; line-height 32px */
+  --w-regular: 400;
+  --w-strong: 650;
+
+  /* space: 4 px base */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+  --s-8: 64px;
+
+  /* shape */
+  --r-mark: 3px; /* bar ends, matched terms, swatches */
+  --r-control: 6px; /* inputs, buttons, code blocks */
+  --h-control: 40px; /* 44px below 720px or with a coarse pointer */
+
+  /* layout */
+  --page-max: 1312px;
+  --rail: 344px;
+
+  /* motion */
+  --ease-move: cubic-bezier(0.2, 0, 0, 1);
+  --d-hover: 120ms;
+  --d-move: 240ms; /* re-rank, bar segments, rank map lines */
+  --d-progress: 300ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --d-hover: 0ms;
+    --d-move: 0ms;
+    --d-progress: 0ms;
+  }
+}

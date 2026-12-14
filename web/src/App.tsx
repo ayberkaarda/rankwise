@@ -1,56 +1,42 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense } from 'react';
+import { Link, Route, Switch } from 'wouter';
 
-import { fetchHealth, type Health } from './api';
+import { PageBoundary } from './components/PageBoundary';
+import { Shell } from './components/Shell';
+import { SearchPage } from './search/SearchPage';
 
-type HealthState =
-  { kind: 'loading' } | { kind: 'loaded'; health: Health } | { kind: 'failed'; message: string };
+const SourcesPage = lazy(() =>
+  import('./sources/SourcesPage').then((module) => ({ default: module.SourcesPage })),
+);
 
 export function App() {
-  const [state, setState] = useState<HealthState>({ kind: 'loading' });
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchHealth(controller.signal).then(
-      (health) => {
-        setState({ kind: 'loaded', health });
-      },
-      (error: unknown) => {
-        if (controller.signal.aborted) return;
-        setState({
-          kind: 'failed',
-          message: error instanceof Error ? error.message : String(error),
-        });
-      },
-    );
-    return () => {
-      controller.abort();
-    };
-  }, []);
-
   return (
-    <main>
-      <h1>Rankwise</h1>
-      <h2>API health</h2>
-      <HealthView state={state} />
-    </main>
+    <Shell>
+      <PageBoundary>
+        <Suspense fallback={null}>
+          <Switch>
+            <Route path="/" component={SearchPage} />
+            <Route path="/sources" component={SourcesPage} />
+            <Route component={NotFound} />
+          </Switch>
+        </Suspense>
+      </PageBoundary>
+    </Shell>
   );
 }
 
-function HealthView({ state }: { state: HealthState }) {
-  if (state.kind === 'loading') return <p role="status">Checking the API...</p>;
-  if (state.kind === 'failed') return <p role="alert">API unreachable: {state.message}</p>;
-
-  const { status, database, embedder, version } = state.health;
+function NotFound() {
   return (
-    <dl>
-      <dt>Status</dt>
-      <dd>{status}</dd>
-      <dt>Database</dt>
-      <dd>{database}</dd>
-      <dt>Embedding model</dt>
-      <dd>{embedder}</dd>
-      <dt>Version</dt>
-      <dd>{version}</dd>
-    </dl>
+    <div className="wrap page" id="results">
+      <div className="say">
+        <h1>There is no page here</h1>
+        <p>The address may be mistyped, or the page was moved.</p>
+        <div className="buttons">
+          <Link className="btn pri" href="/">
+            Go to search
+          </Link>
+        </div>
+      </div>
+    </div>
   );
 }
