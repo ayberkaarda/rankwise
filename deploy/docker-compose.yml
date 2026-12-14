@@ -37,6 +37,41 @@ services:
       db:
         condition: service_healthy
 
+  seed:
+    # Only queues the demo corpus. The worker waits for it, so `up --wait` accepts its exit.
+    image: rankwise-api
+    pull_policy: never
+    command: ["rankwise", "seed-demo"]
+    healthcheck:
+      disable: true
+    environment:
+      RANKWISE_DATABASE_URL: *database-url
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    image: rankwise-api
+    pull_policy: never
+    command: ["rankwise", "worker"]
+    # A worker killed by a hostile file comes back and takes its unfinished source up again.
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # One job at a time: the model, the chunks of a source and a parser process of at most 1 GiB, or
+    # Git with its download in /tmp, which counts as memory.
+    mem_limit: 2g
+    memswap_limit: 2g
+    pids_limit: 128
+    tmpfs: ["/tmp:size=256m,mode=1777"]
+    healthcheck:
+      disable: true
+    environment:
+      RANKWISE_DATABASE_URL: *database-url
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
   api:
     image: rankwise-api
     build:

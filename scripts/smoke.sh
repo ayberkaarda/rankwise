@@ -5,6 +5,8 @@ set -euo pipefail
 web_url="${WEB_URL:-http://127.0.0.1:5480}"
 api_url="${API_URL:-http://127.0.0.1:8480}"
 wait_seconds="${SMOKE_WAIT_SECONDS:-120}"
+# Embedding the demo corpus is CPU work, which takes minutes on a small machine.
+ingest_wait_seconds="${SMOKE_INGEST_WAIT_SECONDS:-600}"
 
 pass() { printf 'ok    %s\n' "$1"; }
 fail() {
@@ -29,6 +31,37 @@ check_health() {
   pass "$name: $body"
 }
 
+fetch() { curl --silent --show-error --fail --max-time 10 "$1"; }
+
+# Prints one field of a flat JSON object: the number, or the text without its quotes.
+json_field() { grep -oE "\"$1\":(\"[^\"]*\"|-?[0-9]+)" <<<"$2" | head -n 1 | cut -d: -f2- | tr -d '"'; }
+
+check_demo_corpus() {
+  local sources demo id body status count kind deadline=$((SECONDS + ingest_wait_seconds))
+  sources="$(fetch "$api_url/api/sources")" || fail "sources: request failed"
+  # One source per line, then the one of the demo.
+  demo="$(grep '"name":"resilience"' <<<"${sources//'},{'/$'}\n{'}")" ||
+    fail "the demo corpus is not among the sources: $sources"
+  id="$(json_field id "$demo")"
+
+  while true; do
+    body="$(fetch "$api_url/api/sources/$id/status")" || fail "source status: request failed"
+    status="$(json_field status "$body")"
+    [[ "$status" != ready ]] || break
+    [[ "$status" != failed ]] || fail "the demo corpus could not be ingested: $body"
+    ((SECONDS < deadline)) || fail "no demo corpus after ${ingest_wait_seconds}s: $body"
+    sleep 2
+  done
+
+  for kind in function:100 class:150 method:700 section:200; do
+    count="$(json_field "${kind%:*}" "$body" || true)"
+    ((${count:-0} >= ${kind#*:})) || fail "expected at least ${kind#*:} ${kind%:*} chunks: $body"
+  done
+  count="$(json_field chunk_count "$(fetch "$api_url/api/sources/$id")")"
+  [[ "$count" == "$(json_field total "$body")" ]] || fail "chunk_count is $count, but: $body"
+  pass "demo corpus is ingested: $count chunks, $body"
+}
+
 wait_for "$api_url/api/health"
 wait_for "$web_url/"
 
@@ -47,3 +80,5 @@ pass "web script is served: $script"
 missing="$(curl --silent --max-time 10 --write-out ' %{http_code}' "$web_url/api/does-not-exist")"
 [[ "$missing" == '{"error":{"code":"not_found"'*' 404' ]] || fail "unexpected error body: $missing"
 pass "unknown API route answers with the error format"
+
+check_demo_corpus
