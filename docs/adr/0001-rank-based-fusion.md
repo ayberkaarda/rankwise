@@ -32,6 +32,50 @@ Use `alpha = 0.5` by default; if a side's candidates share one score, assign 1.0
 Expose each side's rank, raw score, and contribution in the result explanation.
 Treat fusion settings as experiment variant configuration so evaluation can compare them.
 
+Run both sides with a candidate limit that the vector index can fill, so `candidates` never exceeds
+`ef_search`.
+
+## One-sided and two-sided hits
+
+RRF with these defaults has a property that is easy to miss. Let `k` be the RRF constant and `n` the
+number of candidates per side.
+
+- The best possible one-sided hit has rank 1 on its side: `1 / (k + 1)`.
+- The worst possible two-sided hit has rank `n` on both sides: `2 / (k + n)`.
+
+With `k = 60` and `n = 50` these are `1/61 = 0.0164` and `2/110 = 0.0182`.
+So every chunk that both sides returned ranks above every chunk that only one side returned, whatever
+the individual ranks are.
+
+In general, `2 / (k + n) > 1 / (k + 1)` holds exactly when `n < k + 2`:
+
+| `k` | `n` | Best one-sided | Worst two-sided | Can a one-sided hit come first? |
+| --- | --- | -------------- | --------------- | ------------------------------- |
+| 60  | 50  | 1/61 = 0.0164  | 2/110 = 0.0182  | No                              |
+| 60  | 62  | 1/61 = 0.0164  | 2/122 = 0.0164  | Equal score, chunk key decides  |
+| 60  | 100 | 1/61 = 0.0164  | 2/160 = 0.0125  | Yes                             |
+| 10  | 50  | 1/11 = 0.0909  | 2/60 = 0.0333   | Yes                             |
+
+What this implies:
+
+- With the defaults, the fused list is the intersection of the two candidate lists followed by the
+  rest. Agreement between the sides counts first and the ranks only order chunks within each group.
+- A chunk that one side ranks first and the other side does not return is placed after the whole
+  intersection. If the intersection has at least as many chunks as the requested number of results,
+  that chunk does not appear at all.
+- Hybrid search therefore cannot lift a relevant chunk that only the vector side finds above a
+  mediocre chunk that both sides find. It can come first only if the candidate lists are disjoint.
+- Plain query terms are alternatives, so the keyword side often fills its list. That makes a large
+  intersection more likely.
+- Raising `candidates` above `k + 2`, or lowering `k` below `candidates - 2`, makes the opposite order
+  possible. It does not make it likely: the one-sided hit still has to rank near the top and the
+  two-sided one near the bottom of both lists.
+- Weighted fusion has no such bound. A two-sided hit that is last on both sides scores 0, while a
+  one-sided hit that is first on its side scores `alpha` or `1 - alpha`.
+
+Whether the property helps or hurts depends on the corpus and the queries, and this record does not
+claim either. `rrf_k` and `candidates` are experiment parameters so that the evaluation can measure it.
+
 ## Consequences
 
 RRF avoids treating keyword scores and vector similarities as directly comparable.
