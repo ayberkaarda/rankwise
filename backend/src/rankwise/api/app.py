@@ -1,0 +1,71 @@
+import asyncio
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from rankwise import __version__
+from rankwise.api.errors import install_error_handlers
+from rankwise.api.routers import health
+from rankwise.config import Settings
+from rankwise.db.session import create_engine, create_session_factory
+from rankwise.embedding import Embedder, artifacts
+from rankwise.embedding.check import check_inference
+from rankwise.embedding.onnx import OnnxEmbedder
+
+logger = logging.getLogger(__name__)
+
+
+def _load_model(settings: Settings) -> Embedder:
+    embedder = OnnxEmbedder(settings.embedding_model_dir)
+    logger.info(
+        "embedding model loaded: %s@%s", artifacts.MODEL_REPOSITORY, artifacts.MODEL_REVISION
+    )
+    return embedder
+
+
+async def _prepare_embedder(settings: Settings, embedder: Embedder | None) -> Embedder | None:
+    """Return an embedder that passed a real inference.
+
+    Returns None after a failure, so that the API starts and /api/health can report the problem.
+    """
+    try:
+        if embedder is None:
+            embedder = await asyncio.to_thread(_load_model, settings)
+        await asyncio.to_thread(check_inference, embedder)
+    except Exception:
+        logger.exception("embedding model is not usable")
+        return None
+    return embedder
+
+
+def create_app(settings: Settings | None = None, embedder: Embedder | None = None) -> FastAPI:
+    """Build the application. `embedder` replaces the bundled model, which tests use."""
+    settings = settings or Settings()
+    logging.basicConfig(level=settings.log_level, format="%(levelname)s [%(name)s] %(message)s")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        engine = create_engine(settings.database_url)
+        try:
+            app.state.settings = settings
+            app.state.engine = engine
+            app.state.session_factory = create_session_factory(engine)
+            app.state.embedder = await _prepare_embedder(settings, embedder)
+            yield
+        finally:
+            app.state.embedder = None
+            await engine.dispose()
+
+    app = FastAPI(
+        title="Rankwise",
+        version=__version__,
+        lifespan=lifespan,
+        openapi_url="/api/openapi.json",
+        docs_url="/api/docs",
+        redoc_url=None,
+    )
+    install_error_handlers(app)
+    app.include_router(health.router, prefix="/api")
+    return app
